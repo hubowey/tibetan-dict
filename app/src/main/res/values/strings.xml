@@ -46,4 +46,19 @@
     <string name="search_tokenized">长句分词 · %1$d 段</string>
     <string name="search_searching">正在查询…</string>
     <string name="search_hit_context">命中释义</string>
+
+    <string name="tap_service_label">藏汉词典 · 屏幕取词</string>
+    <string name="tap_service_desc">读取屏幕上的文字，用于显示藏汉词典释义。仅在你点击悬浮球进入取词模式时读取一次；不联网、不保存、不上传，不用于其他用途。</string>
+    <string name="tap_settings_title">屏幕取词</string>
+    <string name="tap_settings_on">已开启 · 点悬浮球后，点哪段文字就翻译哪段</string>
+    <string name="tap_settings_off">未开启 · 开启后点悬浮球即可点选屏幕文字翻译</string>
+    <string name="tap_settings_action">去开启</string>
+    <string name="tap_settings_opened">已开启</string>
+    <string name="tap_settings_hint">在系统设置里开启一次即可；无需悬浮窗权限、root、OCR 或联网。</string>
+    <string name="tap_pick_hint">点选要翻译的文字 · 点空白处取消</string>
+    <string name="tap_no_text">当前屏幕没有可读取的文字，可改用选中文字后的「藏中翻译」</string>
+    <string name="tap_result_title">屏幕取词</string>
+    <string name="tap_result_empty">未找到匹配</string>
+    <string name="tap_result_querying">正在查询…</string>
+    <string name="tap_bubble_desc">屏幕取词</string>
 </resources>

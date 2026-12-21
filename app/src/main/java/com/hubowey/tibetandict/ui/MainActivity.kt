@@ -3,6 +3,7 @@ package com.hubowey.tibetandict.ui
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -75,6 +76,7 @@ import androidx.compose.ui.unit.dp
 import com.hubowey.tibetandict.R
 import com.hubowey.tibetandict.data.DictionaryManager
 import com.hubowey.tibetandict.data.DictionaryQuery
+import com.hubowey.tibetandict.tap.TakeWordAccessibilityService
 import com.hubowey.tibetandict.ui.theme.TibetanDictTheme
 import com.hubowey.tibetandict.util.LogExport
 import kotlinx.coroutines.Dispatchers
@@ -93,6 +95,8 @@ import kotlinx.coroutines.withContext
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 class MainActivity : ComponentActivity() {
 
+    private var tapConnected by mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -101,6 +105,12 @@ class MainActivity : ComponentActivity() {
                 Root()
             }
         }
+    }
+
+    /** Refresh the switch state after returning from system settings. */
+    override fun onResume() {
+        super.onResume()
+        tapConnected = TakeWordAccessibilityService.isConnected
     }
 
     @Composable
@@ -338,6 +348,15 @@ class MainActivity : ComponentActivity() {
                     Spacer(Modifier.height(12.dp))
 
                     StatusCard(status = status, importing = importing, indexProgress = indexProgress)
+
+                    Spacer(Modifier.height(12.dp))
+
+                    TapServiceCard(
+                        enabled = tapConnected,
+                        onOpenSettings = {
+                            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        }
+                    )
 
                     Spacer(Modifier.height(14.dp))
 

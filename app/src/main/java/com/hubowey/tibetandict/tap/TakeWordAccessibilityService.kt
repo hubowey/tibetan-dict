@@ -1,0 +1,407 @@
+package com.hubowey.tibetandict.tap
+
+import android.accessibilityservice.AccessibilityService
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import com.hubowey.tibetandict.R
+import com.hubowey.tibetandict.data.DictionaryQuery
+import kotlinx.coroutines.runBlocking
+import kotlin.math.abs
+
+/**
+ * Screen "tap to translate" service. Reads the accessibility node tree only
+ * when the user taps the trigger bubble, then shows a one-shot overlay with
+ * a hotzone for every text node. All windows use TYPE_ACCESSIBILITY_OVERLAY,
+ * so neither SYSTEM_ALERT_WINDOW nor any OCR engine is involved. The picked
+ * text goes straight into the existing offline DictionaryQuery pipeline.
+ */
+class TakeWordAccessibilityService : AccessibilityService() {
+
+    companion object {
+        private const val TAG = "TapWord"
+        private const val PREFS = "tap_prefs"
+        private const val KEY_X = "bubble_x"
+        private const val KEY_Y = "bubble_y"
+        private const val BUBBLE_DP = 52
+        private const val MAX_NODES = 400
+        private const val PICK_GRACE_MS = 350L
+
+        /** Whether the system has bound this service; read by the settings UI. */
+        @Volatile
+        var isConnected = false
+            private set
+    }
+
+    private val handler = Handler(Looper.getMainLooper())
+    private lateinit var wm: WindowManager
+    private val prefs by lazy { getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
+    private val palette by lazy { tapPalette(this) }
+    private var bubble: View? = null
+    private var overlay: View? = null
+    private var resultCard: TapResultCard? = null
+    private var inPickMode = false
+    private var pickSince = 0L
+    private var querySeq = 0
+
+    override fun onCreate() {
+        super.onCreate()
+        wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    }
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        isConnected = true
+        installBubble()
+    }
+
+    /** A window change invalidates the captured tree, so leave one-shot mode. */
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (inPickMode && SystemClock.elapsedRealtime() - pickSince > PICK_GRACE_MS) {
+            // Events arrive on a binder thread; window removal must run on main.
+            handler.post { exitPickMode() }
+        }
+    }
+
+    override fun onInterrupt() {}
+
+    override fun onDestroy() {
+        isConnected = false
+        exitPickMode()
+        removeResult()
+        removeBubble()
+        super.onDestroy()
+    }
+
+    private fun baseParams(w: Int, h: Int): WindowManager.LayoutParams =
+        WindowManager.LayoutParams(
+            w, h,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.TOP or Gravity.START }
+
+    private fun installBubble() {
+        if (bubble != null) return
+        val d = resources.displayMetrics.density
+        val size = (BUBBLE_DP * d).toInt()
+        val dot = View(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(palette.bubble)
+                setStroke((2 * d).toInt(), palette.hotzoneStroke)
+            }
+            elevation = 8f * d
+            alpha = 0.88f
+            contentDescription = getString(R.string.tap_bubble_desc)
+        }
+        val lp = baseParams(size, size).apply {
+            x = prefs.getInt(KEY_X, (16 * d).toInt())
+            y = prefs.getInt(KEY_Y, (resources.displayMetrics.heightPixels * 0.45f).toInt())
+        }
+        dot.setOnTouchListener(BubbleTouch(lp))
+        try {
+            wm.addView(dot, lp)
+            bubble = dot
+        } catch (t: Throwable) {
+            Log.e(TAG, "Unable to install trigger bubble", t)
+        }
+    }
+
+    private inner class BubbleTouch(private val lp: WindowManager.LayoutParams) : View.OnTouchListener {
+        private var downRawX = 0f
+        private var downRawY = 0f
+        private var originX = 0
+        private var originY = 0
+        private var dragged = false
+
+        override fun onTouch(v: View, event: MotionEvent): Boolean {
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    downRawX = event.rawX
+                    downRawY = event.rawY
+                    originX = lp.x
+                    originY = lp.y
+                    dragged = false
+                    return true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = (event.rawX - downRawX).toInt()
+                    val dy = (event.rawY - downRawY).toInt()
+                    if (abs(dx) > 8 || abs(dy) > 8) dragged = true
+                    if (dragged) {
+                        lp.x = originX + dx
+                        lp.y = originY + dy
+                        try {
+                            wm.updateViewLayout(v, lp)
+                        } catch (_: Throwable) {
+                        }
+                    }
+                    return true
+                }
+                MotionEvent.ACTION_UP -> {
+                    saveBubblePosition(lp.x, lp.y)
+                    if (!dragged) enterPickMode()
+                    return true
+                }
+            }
+            return false
+        }
+    }
+
+    private fun saveBubblePosition(x: Int, y: Int) {
+        prefs.edit().putInt(KEY_X, x).putInt(KEY_Y, y).apply()
+    }
+
+    /** Read the tree once, on a worker thread; never poll in the background. */
+    private fun captureNodes(): List<TextNode> {
+        val screen = Rect(
+            0, 0, resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels
+        )
+        val nodes = ArrayList<TextNode>()
+        val roots = ArrayList<AccessibilityNodeInfo>()
+        try {
+            for (window in windows) {
+                val root = try {
+                    window.root
+                } catch (_: Throwable) {
+                    null
+                }
+                if (root != null) roots.add(root)
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Window list unavailable", t)
+        }
+        if (roots.isEmpty()) {
+            try {
+                rootInActiveWindow?.let { roots.add(it) }
+            } catch (_: Throwable) {
+            }
+        }
+        for (root in roots) {
+            try {
+                collect(root, screen, nodes)
+            } catch (_: Throwable) {
+            }
+        }
+        val seen = HashSet<String>()
+        return nodes.filter { seen.add(it.text + "|" + it.bounds.flattenToString()) }
+    }
+
+    private fun collect(node: AccessibilityNodeInfo?, screen: Rect, out: MutableList<TextNode>) {
+        if (node == null || out.size >= MAX_NODES) return
+        val bounds = Rect()
+        try {
+            node.getBoundsInScreen(bounds)
+        } catch (_: Throwable) {
+            return
+        }
+        if (node.isVisibleToUser && Rect.intersects(bounds, screen)) {
+            val text = readableText(node)
+            if (!text.isNullOrBlank()) out.add(TextNode(text.trim(), Rect(bounds)))
+        }
+        for (i in 0 until node.childCount) {
+            val child = try {
+                node.getChild(i)
+            } catch (_: Throwable) {
+                null
+            } ?: continue
+            try {
+                collect(child, screen, out)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun readableText(node: AccessibilityNodeInfo): String? {
+        val text = try {
+            node.text?.toString()
+        } catch (_: Throwable) {
+            null
+        }
+        if (!text.isNullOrBlank()) return text
+        val desc = try {
+            node.contentDescription?.toString()
+        } catch (_: Throwable) {
+            null
+        }
+        if (!desc.isNullOrBlank()) return desc
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val hint = try {
+                node.hintText?.toString()
+            } catch (_: Throwable) {
+                null
+            }
+            if (!hint.isNullOrBlank()) return hint
+        }
+        return null
+    }
+
+    private fun enterPickMode() {
+        if (inPickMode) return
+        removeResult()
+        Thread({
+            val nodes = try {
+                captureNodes()
+            } catch (t: Throwable) {
+                Log.e(TAG, "Node capture failed", t)
+                emptyList()
+            }
+            handler.post {
+                if (!isConnected) return@post
+                if (nodes.isEmpty()) {
+                    showResult(getString(R.string.tap_no_text), getString(R.string.tap_no_text))
+                    return@post
+                }
+                val view = HotzoneOverlay(
+                    this@TakeWordAccessibilityService,
+                    nodes,
+                    palette,
+                    getString(R.string.tap_pick_hint),
+                    onPick = { text ->
+                        exitPickMode()
+                        showResult(text, null)
+                    },
+                    onCancel = { exitPickMode() }
+                )
+                try {
+                    wm.addView(
+                        view,
+                        baseParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                    )
+                    overlay = view
+                    inPickMode = true
+                    pickSince = SystemClock.elapsedRealtime()
+                } catch (t: Throwable) {
+                    Log.e(TAG, "Unable to install hotzone overlay", t)
+                }
+            }
+        }, "tap-capture").start()
+    }
+
+    private fun showResult(raw: String, body: String?) {
+        removeResult()
+        querySeq++
+        val seq = querySeq
+        val card = TapResultCard(
+            this,
+            palette,
+            getString(R.string.tap_result_title),
+            body ?: getString(R.string.tap_result_querying),
+            onClose = { removeResult() },
+            onCopy = { text -> copyToClipboard(text) }
+        )
+        try {
+            wm.addView(
+                card,
+                baseParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+            resultCard = card
+            card.animateIn()
+        } catch (t: Throwable) {
+            Log.e(TAG, "Unable to show result card", t)
+            return
+        }
+        if (body != null) return
+        Thread({
+            val outcome = try {
+                runBlocking { DictionaryQuery.query(this@TakeWordAccessibilityService, raw) }
+            } catch (t: Throwable) {
+                Log.e(TAG, "Tap query failed", t)
+                null
+            }
+            val rendered = renderOutcome(outcome, raw)
+            handler.post {
+                if (isConnected && seq == querySeq) resultCard?.setBody(rendered)
+            }
+        }, "tap-query").start()
+    }
+
+    private fun renderOutcome(outcome: DictionaryQuery.Outcome?, raw: String): String {
+        if (outcome == null) return getString(R.string.tap_result_empty) + "\n\n" + raw.trim()
+        val sb = StringBuilder(raw.trim()).append("\n\n")
+        if (outcome.segments.isNotEmpty()) {
+            for ((token, hit) in outcome.segments) {
+                sb.append(token.trim())
+                    .append("  ->  ")
+                    .append(hit?.senses?.firstOrNull()?.plain?.take(160) ?: "—")
+                    .append('\n')
+            }
+            return sb.toString().trimEnd()
+        }
+        if (outcome.hits.isEmpty()) {
+            return getString(R.string.tap_result_empty) + "\n\n" + raw.trim()
+        }
+        for (hit in outcome.hits.take(8)) {
+            sb.append('[').append(hit.headword).append("]\n")
+            hit.snippet?.take(160)?.let { sb.append(it).append('\n') }
+            val senses = hit.senses.take(if (hit.snippet != null) 1 else 3)
+            if (senses.isEmpty()) {
+                sb.append("—\n")
+            } else {
+                senses.forEach { sb.append(it.plain.take(400)).append('\n') }
+            }
+            sb.append('\n')
+        }
+        return sb.toString().trimEnd()
+    }
+
+    private fun copyToClipboard(text: String) {
+        try {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText(getString(R.string.tap_result_title), text))
+        } catch (t: Throwable) {
+            Log.e(TAG, "Clipboard copy failed", t)
+        }
+    }
+
+    private fun exitPickMode() {
+        inPickMode = false
+        removeOverlay()
+    }
+
+    private fun removeOverlay() {
+        removeView(overlay)
+        overlay = null
+    }
+
+    private fun removeResult() {
+        removeView(resultCard)
+        resultCard = null
+    }
+
+    private fun removeBubble() {
+        removeView(bubble)
+        bubble = null
+    }
+
+    private fun removeView(view: View?) {
+        if (view == null) return
+        try {
+            if (view.isAttachedToWindow || view.parent != null) wm.removeView(view)
+        } catch (_: Throwable) {
+        }
+    }
+}
