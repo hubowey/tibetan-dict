@@ -67,6 +67,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.hubowey.tibetandict.R
@@ -221,6 +224,7 @@ class MainActivity : ComponentActivity() {
         val scope = rememberCoroutineScope()
 
         var importing by remember { mutableStateOf(false) }
+        var indexProgress by remember { mutableIntStateOf(0) }
         var exporting by remember { mutableStateOf(false) }
         var status by remember { mutableStateOf(readStatus()) }
         var dictVersion by remember { mutableIntStateOf(0) }
@@ -274,8 +278,14 @@ class MainActivity : ComponentActivity() {
             } catch (_: Exception) {
             }
             importing = true
-            DictionaryManager.importAsync(context, uri) { source, error ->
+            indexProgress = 0
+            DictionaryManager.importAsync(
+                context,
+                uri,
+                onProgress = { indexProgress = it }
+            ) { source, error ->
                 importing = false
+                indexProgress = 0
                 status = readStatus()
                 dictVersion++
                 scope.launch {
@@ -327,7 +337,7 @@ class MainActivity : ComponentActivity() {
 
                     Spacer(Modifier.height(12.dp))
 
-                    StatusCard(status = status, importing = importing)
+                    StatusCard(status = status, importing = importing, indexProgress = indexProgress)
 
                     Spacer(Modifier.height(14.dp))
 
@@ -390,6 +400,7 @@ class MainActivity : ComponentActivity() {
                     SearchResults(
                         outcome = outcome,
                         querying = querying,
+                        queryText = queryText,
                         hasDictionary = DictionaryManager.importedFile(context) != null,
                         modifier = Modifier
                             .weight(1f)
@@ -452,6 +463,7 @@ class MainActivity : ComponentActivity() {
     private fun SearchResults(
         outcome: DictionaryQuery.Outcome,
         querying: Boolean,
+        queryText: String,
         hasDictionary: Boolean,
         modifier: Modifier = Modifier
     ) {
@@ -484,7 +496,7 @@ class MainActivity : ComponentActivity() {
                     }
                 } else {
                     item { SectionLabel(stringResource(R.string.search_results, outcome.hits.size)) }
-                    items(outcome.hits.size) { index -> HitCard(outcome.hits[index]) }
+                    items(outcome.hits.size) { index -> HitCard(outcome.hits[index], queryText) }
                 }
             }
         }
@@ -514,7 +526,7 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun HitCard(hit: DictionaryQuery.Hit) {
+    private fun HitCard(hit: DictionaryQuery.Hit, queryText: String) {
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.medium,
@@ -530,7 +542,20 @@ class MainActivity : ComponentActivity() {
                     color = MaterialTheme.colorScheme.primary
                 )
                 Spacer(Modifier.height(8.dp))
-                val senses = hit.senses.take(3)
+                if (hit.snippet != null) {
+                    // Reverse lookup is one-to-many; show the matching excerpt
+                    // with the query highlighted so the user can tell why a
+                    // headword was returned.
+                    Text(
+                        stringResource(R.string.search_hit_context),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    HighlightedText(hit.snippet, queryText)
+                    Spacer(Modifier.height(10.dp))
+                }
+                val senses = hit.senses.take(if (hit.snippet != null) 1 else 3)
                 if (senses.isEmpty()) {
                     Text("—", style = MaterialTheme.typography.bodyMedium)
                 } else {
@@ -545,6 +570,37 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    @Composable
+    private fun HighlightedText(text: String, query: String) {
+        val background = MaterialTheme.colorScheme.tertiaryContainer
+        val foreground = MaterialTheme.colorScheme.onTertiaryContainer
+        val annotated = remember(text, query, background, foreground) {
+            buildAnnotatedString {
+                append(text)
+                val needle = query.trim()
+                if (needle.isNotEmpty()) {
+                    var at = text.indexOf(needle, ignoreCase = true)
+                    while (at >= 0) {
+                        addStyle(
+                            SpanStyle(
+                                background = background,
+                                color = foreground,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            at, at + needle.length
+                        )
+                        at = text.indexOf(needle, at + needle.length, ignoreCase = true)
+                    }
+                }
+            }
+        }
+        Text(
+            annotated,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface
+        )
     }
 
     @Composable
@@ -574,7 +630,7 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun StatusCard(status: String, importing: Boolean) {
+    private fun StatusCard(status: String, importing: Boolean, indexProgress: Int) {
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(
@@ -591,7 +647,11 @@ class MainActivity : ComponentActivity() {
                 )
                 Spacer(Modifier.height(8.dp))
                 AnimatedContent(
-                    targetState = if (importing) stringResource(R.string.importing) else status,
+                    targetState = when {
+                        indexProgress > 0 -> stringResource(R.string.indexing, indexProgress)
+                        importing -> stringResource(R.string.importing)
+                        else -> status
+                    },
                     transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(250)) },
                     label = "status-text"
                 ) { text ->

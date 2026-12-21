@@ -19,7 +19,8 @@ object DictionaryQuery {
     data class Hit(
         val headword: String,
         val senses: List<DictionaryDb.Sense>,
-        val tier: String
+        val tier: String,
+        val snippet: String? = null
     )
 
     data class Outcome(
@@ -45,6 +46,23 @@ object DictionaryQuery {
         // Direction is inferred from the script: Chinese input reverses the
         // lookup, Tibetan input goes through the tiered tolerant matcher.
         if (isChineseInput(text)) {
+            // Prefer the full-coverage shadow index: all headwords, bigram
+            // granularity and bm25 ordering. Fall back to the backend's
+            // built-in reverse lookup if the index has not been built yet.
+            val indexed = try {
+                ChineseIndex.lookup(context, text, 40)
+            } catch (_: Throwable) {
+                emptyList()
+            }
+            if (indexed.isNotEmpty()) {
+                val hits = indexed.map { idx ->
+                    val entry = try { source.lookupExact(idx.headword) } catch (_: Throwable) { null }
+                    val senses = entry?.senses?.takeIf { it.isNotEmpty() }
+                        ?: listOf(DictionaryDb.Sense(idx.snippet, idx.snippet))
+                    Hit(idx.headword, senses, "reverse", idx.snippet)
+                }
+                return@withContext Outcome(Direction.CHINESE, hits)
+            }
             val entries = try { source.lookupChinese(text, 40) } catch (_: Throwable) { emptyList() }
             return@withContext Outcome(
                 Direction.CHINESE,

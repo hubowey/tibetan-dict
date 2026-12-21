@@ -14,12 +14,13 @@
     <string name="tier_similar">相似词</string>
     <string name="tier_reverse">中文反查</string>
     <string name="import_dict">导入词典</string>
-    <string name="import_hint">支持 .mdx 词典、.db 数据库，以及自定义词表 .tsv / .csv / .txt（UTF-8，每行一条，词头与释义用制表符分隔，多个词头行合并为多义项）。文件仅保存在本机。导出日志仅包含本应用日志，无需任何权限或 root。</string>
+    <string name="import_hint">支持 .mdx 词典、.db 数据库，以及自定义词表 .tsv / .csv / .txt（UTF-8，每行一条，词头与释义用制表符分隔，多个词头行合并为多义项）。首次导入会建立中文反查索引，稍等片刻。文件仅保存在本机。导出日志仅包含本应用日志，无需任何权限或 root。</string>
     <string name="import_success">已导入并加载：%1$s</string>
     <string name="import_glossary_done">自定义词表已导入：%1$d 个词头，%2$d 条释义</string>
     <string name="import_failed">导入失败，请确认文件是 .mdx / .db / .tsv / .csv / .txt 格式</string>
     <string name="import_failed_detail">导入失败：%1$s</string>
     <string name="importing">正在导入并加载词典…</string>
+    <string name="indexing">正在建立中文反查索引（已处理 %1$d 条释义）…</string>
     <string name="import_current">当前词典：%1$s（%2$d MB）</string>
     <string name="import_none">尚未导入词典。点击上方按钮从本地选择。</string>
     <string name="loading">正在查询…</string>
@@ -44,4 +45,5 @@
     <string name="search_results">找到 %1$d 条结果</string>
     <string name="search_tokenized">长句分词 · %1$d 段</string>
     <string name="search_searching">正在查询…</string>
+    <string name="search_hit_context">命中释义</string>
 </resources>

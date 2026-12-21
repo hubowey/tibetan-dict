@@ -163,6 +163,21 @@ class DictionaryDb(private val context: Context) : DictionarySource {
         return c.use { val l = mutableListOf<String>(); while (it.moveToNext()) l.add(it.getString(0)); l }
     }
 
+    /**
+     * Stream every plain sense in a single cursor. Used by [ChineseIndex] to
+     * build its shadow index without issuing one query per headword.
+     */
+    fun forEachSense(block: (headword: String, plain: String) -> Unit) {
+        val c = db!!.rawQuery(
+            "SELECT w.headword, s.plain FROM senses s JOIN words w ON w.id=s.word_id", null
+        )
+        c.use {
+            val hw = it.getColumnIndex("headword")
+            val pl = it.getColumnIndex("plain")
+            while (it.moveToNext()) block(it.getString(hw), it.getString(pl))
+        }
+    }
+
     companion object {
         const val TSHEG = '\u0f0b'  // Tibetan tsheg (་), syllable delimiter
         private fun escapeFts(s: String) = "\"${s.replace("\"", "\"\"")}\""

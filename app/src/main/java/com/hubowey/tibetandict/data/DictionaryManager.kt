@@ -9,6 +9,7 @@ import android.util.Log
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Owns the active dictionary backend and handles importing a dictionary from
@@ -36,6 +37,8 @@ object DictionaryManager {
         Thread(r, "dict-loader").apply { isDaemon = true }
     }
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val indexLock = Any()
+    private val indexScheduled = AtomicBoolean(false)
 
     @Volatile
     private var source: DictionarySource? = null
@@ -76,6 +79,7 @@ object DictionaryManager {
         val path = currentPath(app)
         val cached = source
         if (cached != null && path != null && path == loadedPath) {
+            maybeRebuildIndex(app, cached)
             callback(cached, null)
             return
         }
@@ -86,6 +90,7 @@ object DictionaryManager {
         loader.execute {
             try {
                 val loaded = loadBlocking(app, path)
+                maybeRebuildIndex(app, loaded)
                 mainHandler.post { callback(loaded, null) }
             } catch (t: Throwable) {
                 Log.e(TAG, "ensureLoaded failed for $path", t)
@@ -101,6 +106,7 @@ object DictionaryManager {
     fun importAsync(
         context: Context,
         uri: Uri,
+        onProgress: (Int) -> Unit = {},
         callback: (DictionarySource?, Throwable?) -> Unit
     ) {
         val app = context.applicationContext
@@ -110,10 +116,44 @@ object DictionaryManager {
                 val path = currentPath(app)
                     ?: throw IOException("Imported file is missing")
                 val loaded = loadBlocking(app, path)
+                // Build the Chinese shadow index before reporting success, so a
+                // reverse lookup right after import already has full coverage.
+                // A failure here must not fail the import itself: the backend's
+                // built-in reverse lookup remains as a fallback.
+                try {
+                    buildIndex(app, loaded) { n -> mainHandler.post { onProgress(n) } }
+                } catch (t: Throwable) {
+                    Log.e(TAG, "Chinese index rebuild failed, import continues", t)
+                }
                 mainHandler.post { callback(loaded, null) }
             } catch (t: Throwable) {
                 Log.e(TAG, "importAsync failed for $uri", t)
                 mainHandler.post { callback(null, t) }
+            }
+        }
+    }
+
+    /** Serialize index builds; both the import path and ensureLoaded may ask. */
+    private fun buildIndex(
+        app: Context,
+        source: DictionarySource,
+        onProgress: (Int) -> Unit = {}
+    ) = synchronized(indexLock) { ChineseIndex.rebuild(app, source, onProgress) }
+
+    /** Lazily build a missing index (e.g. after an upgrade), never blocking. */
+    private fun maybeRebuildIndex(app: Context, source: DictionarySource) {
+        if (ChineseIndex.exists(app) || !indexScheduled.compareAndSet(false, true)) return
+        loader.execute {
+            try {
+                val stats = buildIndex(app, source)
+                Log.i(
+                    TAG,
+                    "Chinese index ready: ${stats.senses} senses in ${stats.elapsedMs}ms"
+                )
+            } catch (t: Throwable) {
+                Log.e(TAG, "Chinese index rebuild failed", t)
+            } finally {
+                indexScheduled.set(false)
             }
         }
     }
@@ -176,6 +216,10 @@ object DictionaryManager {
         // Only one format is active at a time; the freshest import wins.
         val other = File(context.filesDir, if (target.name == MDX_FILE) DB_FILE else MDX_FILE)
         if (other.exists()) other.delete()
+
+        // A shadow index belongs to exactly one dictionary; never pair a new
+        // dictionary with a stale index.
+        ChineseIndex.invalidate(context)
 
         synchronized(this) {
             source?.close()

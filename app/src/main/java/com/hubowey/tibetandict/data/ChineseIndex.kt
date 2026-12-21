@@ -1,0 +1,309 @@
+package com.hubowey.tibetandict.data
+
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.util.Log
+import java.io.File
+import java.io.IOException
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * A lightweight Chinese reverse-lookup index (a "shadow index") built once per
+ * imported dictionary.
+ *
+ * MDX indexes headwords only, so without this the Chinese reverse lookup can
+ * only scan the first 2000 articles. This index stores just the plain Chinese
+ * text of every sense plus a bigram copy - never the dictionary data itself -
+ * and turns both the MDX and the SQLite backend into one FTS5 query path.
+ *
+ * The bigram column works around a real limitation: platform SQLite cannot
+ * register custom FTS5 tokenizers, and unicode61 keeps a run of consecutive
+ * CJK characters in a single token, so a trailing or middle character of a
+ * token cannot be matched by a prefix query. Splitting the text
+ * into space-separated bigrams at build time makes every two-character window
+ * a normal token, with no runtime dependency and no native library.
+ */
+object ChineseIndex {
+
+    private const val TAG = "ChineseIndex"
+    private const val FILE = "chinese_index.db"
+    private const val BUILD_FILE = "chinese_index.db.build"
+    private const val BATCH = 5000
+    private const val SCHEMA_VERSION = "1"
+
+    data class Stats(val senses: Int, val elapsedMs: Long)
+
+    /** A reverse-lookup hit plus a short excerpt of the matching definition. */
+    data class Hit(val headword: String, val snippet: String)
+
+    private data class Reader(val db: SQLiteDatabase, val fts: Boolean)
+
+    @Volatile
+    private var cached: Reader? = null
+
+    fun path(context: Context): String = File(context.filesDir, FILE).absolutePath
+    fun exists(context: Context): Boolean = File(context.filesDir, FILE).isFile
+
+    /**
+     * Rebuild the index into a temporary file and atomically replace the old
+     * one. [onProgress] reports the number of indexed senses on the caller's
+     * thread (already a background thread); the caller decides how to display it.
+     */
+    fun rebuild(
+        context: Context,
+        source: DictionarySource,
+        onProgress: (Int) -> Unit = {}
+    ): Stats {
+        val started = System.currentTimeMillis()
+        val build = File(context.filesDir, BUILD_FILE)
+        val target = File(context.filesDir, FILE)
+        if (build.exists() && !build.delete()) {
+            throw IOException("Cannot replace the existing index build file")
+        }
+
+        var count = 0
+        var ftsReady = false
+        val db = SQLiteDatabase.openOrCreateDatabase(build.absolutePath, null)
+        try {
+            db.execSQL("PRAGMA journal_mode=OFF")
+            db.execSQL("PRAGMA synchronous=OFF")
+            db.execSQL(
+                """CREATE TABLE zh(
+                       id INTEGER PRIMARY KEY,
+                       headword TEXT NOT NULL,
+                       plain TEXT NOT NULL,
+                       plain_bi TEXT NOT NULL)"""
+            )
+            db.execSQL("CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT)")
+            try {
+                db.execSQL(
+                    """CREATE VIRTUAL TABLE zh_fts USING fts5(
+                           plain, plain_bi,
+                           content='zh', content_rowid='id',
+                           tokenize='unicode61')"""
+                )
+                ftsReady = true
+            } catch (t: Throwable) {
+                Log.w(TAG, "FTS5 unavailable, falling back to LIKE lookups", t)
+            }
+
+            db.beginTransaction()
+            try {
+                val insert = db.compileStatement(
+                    "INSERT INTO zh(id, headword, plain, plain_bi) VALUES(?,?,?,?)"
+                )
+                var id = 1L
+                forEachSense(source) { headword, plain ->
+                    if (plain.isNotEmpty()) {
+                        insert.clearBindings()
+                        insert.bindLong(1, id++)
+                        insert.bindString(2, headword)
+                        insert.bindString(3, plain)
+                        insert.bindString(4, bigrams(plain))
+                        insert.executeInsert()
+                        count++
+                        if (count % BATCH == 0) {
+                            onProgress(count)
+                            db.setTransactionSuccessful()
+                            db.endTransaction()
+                            db.beginTransaction()
+                        }
+                    }
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                if (db.inTransaction()) db.endTransaction()
+            }
+            if (count == 0) throw IOException("No Chinese senses to index")
+
+            // External-content tables are populated from zh in one pass.
+            if (ftsReady) {
+                try {
+                    db.execSQL("INSERT INTO zh_fts(zh_fts) VALUES('rebuild')")
+                } catch (t: Throwable) {
+                    Log.w(TAG, "FTS5 rebuild failed, falling back to LIKE", t)
+                }
+            }
+            db.execSQL("INSERT INTO meta(key,value) VALUES('schema_version','$SCHEMA_VERSION')")
+        } finally {
+            db.close()
+        }
+
+        synchronized(this) {
+            cached?.db?.close()
+            cached = null
+        }
+        if (target.exists() && !target.delete()) {
+            build.delete()
+            throw IOException("Cannot replace the existing Chinese index")
+        }
+        if (!build.renameTo(target)) {
+            build.delete()
+            throw IOException("Cannot store the Chinese index")
+        }
+        return Stats(count, System.currentTimeMillis() - started)
+    }
+
+    /** Stream every plain sense once, using the fastest path per backend. */
+    private fun forEachSense(
+        source: DictionarySource,
+        block: (headword: String, plain: String) -> Unit
+    ) {
+        if (source is DictionaryDb) {
+            source.forEachSense(block)
+            return
+        }
+        // MDX has no definition index; enumerate headwords and read articles.
+        for (headword in source.allHeadwords()) {
+            val entry = try {
+                source.lookupExact(headword)
+            } catch (_: Throwable) {
+                null
+            } ?: continue
+            for (sense in entry.senses) block(entry.headword, sense.plain)
+        }
+    }
+
+    /**
+     * Tiered recall: exact phrase, prefix, bigram phrase/prefix, then a LIKE
+     * fallback. Results are de-duplicated headword-first, so the strongest
+     * match always wins, and bm25 weights the plain column above the bigram
+     * column. Returns an empty list when no index exists.
+     */
+    fun lookup(context: Context, text: String, limit: Int = 40): List<Hit> {
+        val query = text.trim()
+        if (query.isEmpty() || !exists(context)) return emptyList()
+        val reader = reader(path(context)) ?: return emptyList()
+        val out = linkedMapOf<String, String>()
+
+        if (reader.fts) {
+            // A single CJK character can be the second character of a token,
+            // which no FTS5 prefix expression can express.
+            // Reserve half of the budget for the LIKE substring tier so those
+            // hits are not crowded out by ranked FTS5 results.
+            val singleChar = query.length == 1 && isHan(query[0])
+            val ftsBudget = if (singleChar) limit / 2 else limit
+            val sql = """SELECT z.headword, z.plain FROM zh_fts f
+                         JOIN zh z ON z.rowid=f.rowid
+                         WHERE zh_fts MATCH ?
+                         ORDER BY bm25(zh_fts, 10.0, 1.0) LIMIT $ftsBudget"""
+            val phrase = escapeFts(query)
+            val bi = bigrams(query)
+            val expressions = mutableListOf(phrase, "$phrase*")
+            // A single character matches bigrams starting with it; longer
+            // input matches its bigram sequence as one phrase.
+            expressions.add(if (bi == query) "plain_bi : $phrase*" else "plain_bi : ${escapeFts(bi)}")
+            for (expr in expressions) {
+                if (out.size >= ftsBudget) break
+                val c = try {
+                    reader.db.rawQuery(sql, arrayOf(expr))
+                } catch (t: Throwable) {
+                    Log.w(TAG, "FTS5 expression failed: $expr", t)
+                    continue
+                }
+                c.use {
+                    while (it.moveToNext() && out.size < ftsBudget) {
+                        val hw = it.getString(0)
+                        if (!out.containsKey(hw)) out[hw] = snippet(it.getString(1), query)
+                    }
+                }
+            }
+        }
+
+        // LIKE is both the no-FTS5 path and a final safety net that catches
+        // characters FTS5 token boundaries cannot express.
+        if (out.size < limit) {
+            val remaining = limit - out.size
+            val c = try {
+                reader.db.rawQuery(
+                    "SELECT headword, plain FROM zh WHERE plain LIKE ? LIMIT $remaining",
+                    arrayOf("%$query%")
+                )
+            } catch (_: Throwable) {
+                null
+            }
+            c?.use {
+                while (it.moveToNext()) {
+                    val hw = it.getString(0)
+                    if (!out.containsKey(hw)) out[hw] = snippet(it.getString(1), query)
+                }
+            }
+        }
+        return out.map { Hit(it.key, it.value) }
+    }
+
+    private fun reader(p: String): Reader? = synchronized(this) {
+        val hit = cached
+        if (hit != null && hit.db.isOpen) return@synchronized hit
+        cached = null
+        return@synchronized try {
+            val db = SQLiteDatabase.openDatabase(p, null, SQLiteDatabase.OPEN_READONLY)
+            val fts = try {
+                db.rawQuery(
+                    "SELECT rowid FROM zh_fts WHERE zh_fts MATCH 'zzzprobe' LIMIT 1", null
+                ).use { true }
+            } catch (_: Throwable) {
+                false
+            }
+            Reader(db, fts).also { cached = it }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Cannot open Chinese index", t)
+            null
+        }
+    }
+
+    /** Close the cached read handle so a rebuilt file can be swapped in. */
+    fun close() = synchronized(this) {
+        cached?.db?.close()
+        cached = null
+    }
+
+    /** Drop the index when the active dictionary changes. */
+    fun invalidate(context: Context) {
+        close()
+        File(context.filesDir, FILE).delete()
+        File(context.filesDir, BUILD_FILE).delete()
+    }
+
+    /** Split CJK runs into overlapping space-separated bigrams. */
+    private fun bigrams(text: String): String {
+        val out = StringBuilder()
+        var i = 0
+        while (i < text.length) {
+            if (!isHan(text[i])) {
+                i++
+                continue
+            }
+            var j = i
+            while (j < text.length && isHan(text[j])) j++
+            val run = text.substring(i, j)
+            if (run.length == 1) {
+                if (out.isNotEmpty()) out.append(' ')
+                out.append(run)
+            } else {
+                for (k in 0 until run.length - 1) {
+                    if (out.isNotEmpty()) out.append(' ')
+                    out.append(run[k]).append(run[k + 1])
+                }
+            }
+            i = j
+        }
+        return out.toString()
+    }
+
+    private fun isHan(c: Char): Boolean = c.code in 0x3400..0x9FFF
+
+    private fun escapeFts(s: String) = "\"${s.replace("\"", "\"\"")}\""
+
+    /** Short excerpt around the first occurrence, for the result card. */
+    private fun snippet(plain: String, query: String): String {
+        val at = plain.indexOf(query)
+        if (at < 0) return plain.take(120)
+        val start = max(0, at - 24)
+        val end = min(plain.length, at + query.length + 60)
+        val prefix = if (start > 0) "…" else ""
+        val suffix = if (end < plain.length) "…" else ""
+        return prefix + plain.substring(start, end).trim() + suffix
+    }
+}
