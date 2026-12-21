@@ -14,7 +14,7 @@
     <string name="tier_similar">相似词</string>
     <string name="tier_reverse">中文反查</string>
     <string name="import_dict">导入词典</string>
-    <string name="import_hint">选择 .mdx 词典文件（推荐，直接查询无需转换），或已转换的 .db 数据库。文件仅保存在本机，不会上传。</string>
+    <string name="import_hint">选择 .mdx 词典文件（推荐，直接查询无需转换），或已转换的 .db 数据库。文件仅保存在本机，不会上传。导出日志仅包含本应用日志，无需任何权限或 root。</string>
     <string name="import_success">已导入并加载：%1$s</string>
     <string name="import_failed">导入失败，请确认文件是 .mdx 或 .db 格式</string>
     <string name="import_failed_detail">导入失败：%1$s</string>
@@ -29,4 +29,8 @@
     <string name="splash_title">བོད་རྒྱ་ཚིག་མཛོད།</string>
     <string name="splash_subtitle">藏汉词典</string>
     <string name="splash_tagline">划词即译 · 长句分词 · 相似词猜测</string>
+    <string name="export_logs">导出日志</string>
+    <string name="export_logs_hint">仅导出本应用日志，无需任何权限或 root。</string>
+    <string name="export_logs_done">日志已生成，请选择保存或分享</string>
+    <string name="export_logs_empty">未获取到本应用日志（该机型可能限制 logcat）</string>
 </resources>

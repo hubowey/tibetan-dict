@@ -41,6 +41,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -67,8 +68,11 @@ import androidx.compose.ui.unit.dp
 import com.example.tibetandict.R
 import com.example.tibetandict.data.DictionaryManager
 import com.example.tibetandict.ui.theme.TibetanDictTheme
+import com.example.tibetandict.util.LogExport
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Launcher screen built with Material 3 Expressive components. A spring-driven
@@ -210,7 +214,28 @@ class MainActivity : ComponentActivity() {
         val scope = rememberCoroutineScope()
 
         var importing by remember { mutableStateOf(false) }
+        var exporting by remember { mutableStateOf(false) }
         var status by remember { mutableStateOf(readStatus()) }
+
+        val exportLogs: () -> Unit = {
+            exporting = true
+            scope.launch {
+                val uri = withContext(Dispatchers.IO) { LogExport.export(context) }
+                exporting = false
+                if (uri == null) {
+                    snackbarHostState.showSnackbar(context.getString(R.string.export_logs_empty))
+                } else {
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    context.startActivity(
+                        Intent.createChooser(send, context.getString(R.string.export_logs_done))
+                    )
+                }
+            }
+        }
 
         val importLauncher = rememberLauncherForActivityResult(
             ActivityResultContracts.OpenDocument()
@@ -301,6 +326,18 @@ class MainActivity : ComponentActivity() {
                                 Text(stringResource(R.string.import_dict))
                             }
                         }
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+
+                    OutlinedButton(
+                        onClick = exportLogs,
+                        enabled = !exporting && !importing,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(56.dp)
+                    ) {
+                        Text(stringResource(R.string.export_logs))
                     }
 
                     Spacer(Modifier.height(20.dp))
