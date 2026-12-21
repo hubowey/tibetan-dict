@@ -2,30 +2,45 @@ package com.example.tibetandict.data
 
 import android.content.Context
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.provider.OpenableColumns
 import java.io.File
+import java.io.IOException
+import java.util.concurrent.Executors
 
 /**
- * Owns the currently active dictionary backend and handles importing a
- * dictionary from a local file (SAF Uri) into app-private storage.
+ * Owns the active dictionary backend and handles importing a dictionary from
+ * a local file (SAF Uri) into app-private storage.
  *
- * Import accepts either:
- *   - an .mdx file (preferred; small, queried live via mdict4j), or
- *   - a pre-converted .db file (fastest, enables Chinese full-text reverse lookup).
+ * Heavy work (file copy + index load) always runs on a background thread.
+ * The loaded source is cached at process scope so re-opening an activity never
+ * re-parses the dictionary. All failures are reported as [Throwable] because
+ * Android's missing optional classes raise Error, not Exception.
  */
 object DictionaryManager {
 
     private const val MDX_FILE = "dictionary.mdx"
     private const val DB_FILE = "dict.db"
 
+    private val loader = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "dict-loader").apply { isDaemon = true }
+    }
+    private val mainHandler = Handler(Looper.getMainLooper())
+
     @Volatile
     private var source: DictionarySource? = null
 
+    @Volatile
+    private var loadedPath: String? = null
+
+    /** The cached source, if one is loaded. Never performs heavy work. */
     fun active(): DictionarySource? = source
 
     fun mdxPath(context: Context): String = File(context.filesDir, MDX_FILE).absolutePath
     fun dbPath(context: Context): String = File(context.filesDir, DB_FILE).absolutePath
 
-    /** Which file (if any) is currently present. */
+    /** Which dictionary file (if any) is currently present. */
     fun importedFile(context: Context): File? {
         val mdx = File(context.filesDir, MDX_FILE)
         val db = File(context.filesDir, DB_FILE)
@@ -36,54 +51,143 @@ object DictionaryManager {
         }
     }
 
+    private fun currentPath(context: Context): String? = importedFile(context)?.absolutePath
+
     /**
-     * Copy the file behind [uri] into app-private storage and open it.
-     * Returns the opened source on success, or null on failure.
+     * Ensure a dictionary is loaded, without blocking the caller's thread.
+     * When the cached source already matches the on-disk file, [callback] fires
+     * immediately on the calling thread; otherwise loading happens in the
+     * background and [callback] is posted to the main thread.
      */
+    fun ensureLoaded(
+        context: Context,
+        callback: (DictionarySource?, Throwable?) -> Unit
+    ) {
+        val app = context.applicationContext
+        val path = currentPath(app)
+        val cached = source
+        if (cached != null && path != null && path == loadedPath) {
+            callback(cached, null)
+            return
+        }
+        if (path == null) {
+            callback(null, null)
+            return
+        }
+        loader.execute {
+            try {
+                val loaded = loadBlocking(app, path)
+                mainHandler.post { callback(loaded, null) }
+            } catch (t: Throwable) {
+                mainHandler.post { callback(null, t) }
+            }
+        }
+    }
+
+    /**
+     * Copy the file behind [uri] into app-private storage, then open it.
+     * Runs fully in the background; [callback] is delivered on the main thread.
+     */
+    fun importAsync(
+        context: Context,
+        uri: Uri,
+        callback: (DictionarySource?, Throwable?) -> Unit
+    ) {
+        val app = context.applicationContext
+        loader.execute {
+            try {
+                copyToPrivate(app, uri)
+                val path = currentPath(app)
+                    ?: throw IOException("Imported file is missing")
+                val loaded = loadBlocking(app, path)
+                mainHandler.post { callback(loaded, null) }
+            } catch (t: Throwable) {
+                mainHandler.post { callback(null, t) }
+            }
+        }
+    }
+
+    /** Synchronous import kept for callers that already run off the main thread. */
     fun import(context: Context, uri: Uri): DictionarySource? {
-        val name = context.contentResolver.query(uri, null, null, null, null)?.use { c ->
-            val idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+        val app = context.applicationContext
+        copyToPrivate(app, uri)
+        val path = currentPath(app) ?: return null
+        return loadBlocking(app, path)
+    }
+
+    private fun copyToPrivate(context: Context, uri: Uri) {
+        val displayName = context.contentResolver.query(uri, null, null, null, null)?.use { c ->
+            val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
             if (idx >= 0 && c.moveToFirst()) c.getString(idx) else null
         } ?: uri.lastPathSegment ?: ""
 
         val targetName = when {
-            name.endsWith(".mdx", ignoreCase = true) -> MDX_FILE
-            name.endsWith(".db", ignoreCase = true) ||
-                name.endsWith(".sqlite", ignoreCase = true) -> DB_FILE
-            else -> return null // unsupported type
+            displayName.endsWith(".mdx", ignoreCase = true) -> MDX_FILE
+            displayName.endsWith(".db", ignoreCase = true) ||
+                displayName.endsWith(".sqlite", ignoreCase = true) -> DB_FILE
+            else -> throw IOException("Unsupported dictionary format: $displayName")
         }
 
         val target = File(context.filesDir, targetName)
+        val tmp = File(context.filesDir, "$targetName.tmp")
         context.contentResolver.openInputStream(uri)?.use { input ->
-            target.outputStream().use { output -> input.copyTo(output) }
-        } ?: return null
+            tmp.outputStream().use { output -> input.copyTo(output) }
+        } ?: throw IOException("Cannot open the selected file")
 
-        // Never keep both formats: the freshest import wins.
+        // Atomic-ish replacement: remove the old target, then rename the temp file.
+        if (target.exists() && !target.delete()) {
+            tmp.delete()
+            throw IOException("Cannot replace the existing dictionary")
+        }
+        if (!tmp.renameTo(target)) {
+            tmp.delete()
+            throw IOException("Cannot store the imported dictionary")
+        }
+
+        // Only one format is active at a time; the freshest import wins.
         val other = File(context.filesDir, if (targetName == MDX_FILE) DB_FILE else MDX_FILE)
         if (other.exists()) other.delete()
 
-        return open(context)
-    }
-
-    /** Open whichever dictionary file is present. */
-    fun open(context: Context): DictionarySource? {
-        close()
-        source = try {
-            val mdx = File(context.filesDir, MDX_FILE)
-            val db = File(context.filesDir, DB_FILE)
-            when {
-                mdx.exists() -> MdxDictionary(mdx.absolutePath)
-                db.exists() -> DictionaryDb(context).also { it.open(db.absolutePath) }
-                else -> null
-            }
-        } catch (e: Exception) {
-            null
+        synchronized(this) {
+            source?.close()
+            source = null
+            loadedPath = null
         }
-        return source
     }
 
+    private fun loadBlocking(context: Context, path: String): DictionarySource {
+        synchronized(this) {
+            if (source != null && path == loadedPath) return source!!
+        }
+        val candidate: DictionarySource = try {
+            if (path.endsWith(".mdx", ignoreCase = true)) {
+                MdxDictionary(path)
+            } else {
+                DictionaryDb(context).also { db ->
+                    if (!db.open(path)) throw IOException("Cannot open SQLite dictionary")
+                }
+            }
+        } catch (t: Throwable) {
+            synchronized(this) {
+                source = null
+                loadedPath = null
+            }
+            throw t
+        }
+        synchronized(this) {
+            source?.close()
+            source = candidate
+            loadedPath = path
+        }
+        return candidate
+    }
+
+    /** Release the cached source (e.g. when the process is going away). */
     fun close() {
-        source?.close()
-        source = null
+        synchronized(this) {
+            source?.close()
+            source = null
+            loadedPath = null
+        }
     }
 }

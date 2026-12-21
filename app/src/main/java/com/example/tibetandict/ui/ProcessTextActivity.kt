@@ -1,50 +1,60 @@
 package com.example.tibetandict.ui
 
-import android.app.AlertDialog
 import android.content.Intent
 import android.os.Bundle
-import android.view.View
+import android.view.ViewGroup
 import android.webkit.WebView
-import android.widget.LinearLayout
-import android.widget.TextView
-import android.widget.Toast
-import androidx.appcompat.app.AppCompatActivity
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import com.example.tibetandict.R
 import com.example.tibetandict.data.DictionaryManager
-import com.example.tibetandict.data.DictionarySource
+import com.example.tibetandict.data.DictionaryDb
 import com.example.tibetandict.match.TibetanMatcher
+import com.example.tibetandict.ui.theme.TibetanDictTheme
 
 /**
- * Entry point for Android's system text-selection menu (ACTION_PROCESS_TEXT)
- * and the share sheet (ACTION_SEND). No permissions, no background service.
+ * Entry point for the system text-selection menu and share sheet, rendered
+ * with Material 3 Expressive. Loading and matching run off the main thread.
  */
-class ProcessTextActivity : AppCompatActivity() {
+class ProcessTextActivity : ComponentActivity() {
 
-    private var source: DictionarySource? = null
-    private lateinit var matcher: TibetanMatcher
-    private lateinit var resultText: TextView
-    private lateinit var statusText: TextView
+    private var resultState by mutableStateOf<UiState>(UiState.Loading)
+
+    private sealed interface UiState {
+        data object Loading : UiState
+        data class Error(val message: String) : UiState
+        data class Result(val status: String, val body: String, val senses: List<DictionaryDb.Sense>) : UiState
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(48, 48, 48, 48)
-        }
-        statusText = TextView(this).apply { textSize = 14f }
-        resultText = TextView(this).apply { textSize = 17f }
-        container.addView(statusText)
-        container.addView(resultText)
-        setContentView(container)
-
-        source = DictionaryManager.open(this)
-        if (source == null) {
-            statusText.text = getString(R.string.db_missing)
-            resultText.text = getString(R.string.db_missing_hint)
-            return
-        }
-        matcher = TibetanMatcher(source!!)
 
         val text = when (intent.action) {
             Intent.ACTION_PROCESS_TEXT ->
@@ -54,16 +64,46 @@ class ProcessTextActivity : AppCompatActivity() {
             else -> null
         }
 
+        setContent {
+            TibetanDictTheme {
+                ResultScreen(state = resultState)
+            }
+        }
+
         if (text.isNullOrBlank()) {
-            statusText.text = getString(R.string.no_text)
+            resultState = UiState.Error(getString(R.string.no_text))
             return
         }
-        process(text)
+
+        DictionaryManager.ensureLoaded(this) { source, error ->
+            if (isFinishing || isDestroyed) return@ensureLoaded
+            if (source == null) {
+                resultState = UiState.Error(
+                    if (error != null) getString(R.string.load_failed_detail, error.message ?: "")
+                    else getString(R.string.db_missing_hint)
+                )
+                return@ensureLoaded
+            }
+            val matcher = TibetanMatcher(source)
+            Thread({
+                try {
+                    val r = render(matcher, text)
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) resultState = r
+                    }
+                } catch (t: Throwable) {
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) {
+                            resultState = UiState.Error(t.message ?: text)
+                        }
+                    }
+                }
+            }, "dict-match").start()
+        }
     }
 
-    private fun process(text: String) {
+    private fun render(matcher: TibetanMatcher, text: String): UiState {
         val trimmed = text.trim()
-        // Long input (multiple syllables / sentences) -> segment and translate each.
         val isLong = trimmed.count { it == '\u0f0b' } >= 4 || trimmed.contains('།')
         if (isLong) {
             val pairs = matcher.matchSentence(trimmed)
@@ -73,61 +113,147 @@ class ProcessTextActivity : AppCompatActivity() {
                 sb.append(token).append("\n")
                 sb.append("  → ").append(meaning ?: "—").append("\n\n")
             }
-            statusText.text = getString(R.string.segmented_count, pairs.size)
-            resultText.text = sb.toString()
-        } else {
-            val res = matcher.match(trimmed)
-            val entry = res.entry
-            if (entry == null) {
-                statusText.text = getString(R.string.no_match)
-                resultText.text = trimmed
-                return
+            return UiState.Result(getString(R.string.segmented_count, pairs.size), sb.toString(), emptyList())
+        }
+
+        val res = matcher.match(trimmed)
+        val entry = res.entry ?: return UiState.Result(getString(R.string.no_match), trimmed, emptyList())
+        val tierLabel = when (res.tier) {
+            "A" -> getString(R.string.tier_exact)
+            "B" -> getString(R.string.tier_stem)
+            "C" -> getString(R.string.tier_guess)
+            "D" -> getString(R.string.tier_similar)
+            "Chinese" -> getString(R.string.tier_reverse)
+            else -> ""
+        }
+        val status = getString(R.string.match_header, tierLabel, entry.headword)
+        return UiState.Result(status, "", entry.senses)
+    }
+
+    @OptIn(ExperimentalMaterial3Api::class)
+    @Composable
+    private fun ResultScreen(state: UiState) {
+        Scaffold(
+            topBar = {
+                TopAppBar(title = { Text(stringResource(R.string.process_text_label)) })
             }
-            val tierLabel = when (res.tier) {
-                "A" -> getString(R.string.tier_exact)
-                "B" -> getString(R.string.tier_stem)
-                "C" -> getString(R.string.tier_guess)
-                "D" -> getString(R.string.tier_similar)
-                "Chinese" -> getString(R.string.tier_reverse)
-                else -> ""
+        ) { padding ->
+            Surface(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+            ) {
+                when (state) {
+                    is UiState.Loading -> LoadingView()
+                    is UiState.Error -> MessageView(state.message)
+                    is UiState.Result -> ResultView(state)
+                }
             }
-            statusText.text = getString(R.string.match_header, tierLabel, entry.headword)
+        }
+    }
+
+    @Composable
+    private fun LoadingView() {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+            horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally
+        ) {
+            CircularProgressIndicator()
+            Spacer(Modifier.height(16.dp))
+            Text(stringResource(R.string.loading), style = MaterialTheme.typography.bodyLarge)
+        }
+    }
+
+    @Composable
+    private fun MessageView(message: String) {
+        Column(Modifier.padding(24.dp)) {
+            Text(message, style = MaterialTheme.typography.bodyLarge)
+        }
+    }
+
+    @Composable
+    private fun ResultView(state: UiState.Result) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp)
+        ) {
+            AssistChip(onClick = {}, label = { Text(state.status) })
+            Spacer(Modifier.height(16.dp))
+
             when {
-                entry.senses.size == 1 -> showDefinition(entry.senses.first().html)
-                else -> showSensePicker(entry.headword, entry.senses.map { it.plain })
+                state.senses.size == 1 -> DefinitionHtml(state.senses.first().html)
+                state.senses.size > 1 -> Senselist(state.senses)
+                else -> Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer
+                    )
+                ) {
+                    Text(
+                        state.body,
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.padding(16.dp)
+                    )
+                }
             }
         }
     }
 
-    private fun showDefinition(html: String) {
-        val wv = WebView(this).apply {
-            settings.apply {
-                builtInZoomControls = true
-                displayZoomControls = false
-                defaultFontSize = 16
-            }
-            loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
+    @Composable
+    private fun DefinitionHtml(html: String) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+            )
+        ) {
+            AndroidView(
+                factory = { ctx ->
+                    WebView(ctx).apply {
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                        )
+                        settings.apply {
+                            builtInZoomControls = true
+                            displayZoomControls = false
+                            defaultFontSize = 16
+                        }
+                        loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
         }
-        AlertDialog.Builder(this)
-            .setView(wv)
-            .setPositiveButton(android.R.string.ok, null)
-            .show()
     }
 
-    private fun showSensePicker(headword: String, senses: List<String>) {
-        val items = senses.map { it.take(120) }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle(headword)
-            .setItems(items) { _, which ->
-                // Re-open full HTML for the chosen sense.
-                val entry = matcher.match(headword).entry
-                entry?.senses?.getOrNull(which)?.let { showDefinition(it.html) }
+    @Composable
+    private fun Senselist(senses: List<DictionaryDb.Sense>) {
+        Column {
+            senses.forEach { sense ->
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                    )
+                ) {
+                    Text(
+                        sense.plain,
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.padding(16.dp)
+                    )
+                }
             }
-            .show()
+        }
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        DictionaryManager.close()
+        // Keep the cached dictionary alive across activity restarts.
     }
 }

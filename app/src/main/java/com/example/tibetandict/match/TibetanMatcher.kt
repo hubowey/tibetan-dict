@@ -105,7 +105,7 @@ class TibetanMatcher(private val db: DictionarySource) {
         }
         if (best != null && bestScore >= 0.5) {
             val entry = db.lookupExact(best)
-            val tier = if (w.length < best!!.length) "C" else "D"
+            val tier = if (w.length < best.length) "C" else "D"
             return Result(entry, tier, bestScore, best)
         }
         return Result(null, "none", 0.0)

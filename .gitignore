@@ -8,3 +8,6 @@ local.properties
 .idea/
 *.iml
 captures/
+
+# Build artifacts (delivered separately, not versioned)
+apk/

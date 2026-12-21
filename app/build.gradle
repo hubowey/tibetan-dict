@@ -1,10 +1,15 @@
 plugins {
     id 'com.android.application'
+    id 'org.jetbrains.kotlin.plugin.compose'
 }
 
 android {
     namespace 'com.example.tibetandict'
     compileSdk 36
+
+    buildFeatures {
+        compose = true
+    }
 
     defaultConfig {
         applicationId 'com.example.tibetandict'
@@ -16,21 +21,24 @@ android {
 }
 
 dependencies {
+    implementation platform('androidx.compose:compose-bom:2026.01.00')
+    implementation 'androidx.compose.material3:material3'
+    implementation 'androidx.compose.ui:ui'
+    implementation 'androidx.compose.ui:ui-tooling-preview'
+    implementation 'androidx.activity:activity-compose:1.10.1'
+    implementation 'androidx.compose.material:material-icons-extended'
     implementation 'androidx.appcompat:appcompat:1.7.0'
     implementation 'com.google.android.material:material:1.12.0'
     implementation 'androidx.core:core-ktx:1.13.1'
     implementation 'androidx.activity:activity-ktx:1.9.3'  // ActivityResultContracts (SAF import)
 
-    // mdict4j: parse the imported .mdx directly on device.
-    // All transitive deps are pinned explicitly for reproducible Android builds.
-    implementation('tokyo.northside:mdict4j:0.5.4') {
-        exclude group: 'org.jetbrains', module: 'annotations'
-    }
-    implementation 'com.fasterxml.jackson.core:jackson-core:2.14.2'
-    implementation 'com.fasterxml.jackson.core:jackson-databind:2.14.2'
-    implementation 'com.fasterxml.jackson.dataformat:jackson-dataformat-xml:2.14.2'
-    implementation 'org.codehaus.woodstox:stax2-api:4.2.1'   // required by jackson-dataformat-xml
-    implementation 'org.bouncycastle:bcprov-jdk18on:1.72'    // MDX index decryption
+    // MDX parsing is compiled from local sources under io/github/eb4j/mdict.
+    // The upstream mdict4j jar and its jackson/StAX dependencies are intentionally
+    // NOT used: jackson-dataformat-xml needs javax.xml.stream, which Android does
+    // not provide, and loading it throws NoClassDefFoundError. The local fork
+    // replaces XmlMapper with a hand-written header parser instead.
+    // Only the pure-Java compression / trie libraries remain.
+    implementation 'org.bouncycastle:bcprov-jdk18on:1.72'    // MDX index decryption (Salsa20)
     implementation 'org.anarres.lzo:lzo-core:1.0.6'          // MDX record decompression
-    implementation 'com.github.takawitter:trie4j:0.9.8'
+    implementation 'com.github.takawitter:trie4j:0.9.8'      // in-memory headword trie
 }
