@@ -348,7 +348,7 @@ public final class MDictDictionary {
             throw new MDException("Target file is not MDict file.");
         }
         byte[] keyword = loadDictionaryKey(mdxFile);
-        MDFileInputStream mdxInputStream;
+        MDFileInputStream mdxInputStream = null;
         MDictDictionaryInfo info;
         DictionaryData<Object> index;
         RecordIndex record;
@@ -359,16 +359,10 @@ public final class MDictDictionary {
             index = parser.parseIndex(keyword);
             record = parser.parseRecordBlock();
         } catch (IOException | DataFormatException | RuntimeException e) {
-            try {
-                mdxInputStream.close();
-            } catch (IOException ignored) {
-            }
+            closeQuietly(mdxInputStream);
             throw new MDException("Dictionary data read error", e);
         } catch (MDException e) {
-            try {
-                mdxInputStream.close();
-            } catch (IOException ignored) {
-            }
+            closeQuietly(mdxInputStream);
             throw e;
         }
         return new MDictDictionary(info, index, record, mdxInputStream, true);
@@ -393,7 +387,7 @@ public final class MDictDictionary {
         String dictName = getBaseName(mdxFile);
         byte[] keyword = loadDictionaryKey(mdxFile);
         File mddFile = new File(dictName + ".mdd");
-        MDFileInputStream mddInputStream;
+        MDFileInputStream mddInputStream = null;
         MDictDictionaryInfo info;
         DictionaryData<Object> index;
         RecordIndex record;
@@ -406,16 +400,10 @@ public final class MDictDictionary {
             index = parser.parseIndex(keyword);
             record = parser.parseRecordBlock();
         } catch (DataFormatException | RuntimeException e) {
-            try {
-                mddInputStream.close();
-            } catch (IOException ignored) {
-            }
+            closeQuietly(mddInputStream);
             throw new MDException("Dictionary data read error", e);
         } catch (MDException e) {
-            try {
-                mddInputStream.close();
-            } catch (IOException ignored) {
-            }
+            closeQuietly(mddInputStream);
             throw e;
         }
         return new MDictDictionary(info, index, record, mddInputStream, false);
@@ -458,5 +446,16 @@ public final class MDictDictionary {
             }
         }
         return null;
+    }
+
+    /** Close a partially opened dictionary stream, if any. */
+    private static void closeQuietly(final MDFileInputStream stream) {
+        if (stream == null) {
+            return;
+        }
+        try {
+            stream.close();
+        } catch (IOException ignored) {
+        }
     }
 }
