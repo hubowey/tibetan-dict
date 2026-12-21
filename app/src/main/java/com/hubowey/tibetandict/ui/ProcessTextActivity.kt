@@ -42,6 +42,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.hubowey.tibetandict.R
 import com.hubowey.tibetandict.data.DictionaryManager
 import com.hubowey.tibetandict.data.DictionaryDb
+import com.hubowey.tibetandict.match.SegmentationSettings
 import com.hubowey.tibetandict.match.TibetanMatcher
 import com.hubowey.tibetandict.match.TibetanSegmenter
 import com.hubowey.tibetandict.ui.theme.TibetanDictTheme
@@ -92,9 +93,10 @@ class ProcessTextActivity : ComponentActivity() {
                 return@ensureLoaded
             }
             val matcher = TibetanMatcher(source)
+            val params = SegmentationSettings.params(this)
             Thread({
                 try {
-                    val r = render(matcher, text)
+                    val r = render(matcher, text, params)
                     runOnUiThread {
                         if (!isFinishing && !isDestroyed) resultState = r
                     }
@@ -109,11 +111,15 @@ class ProcessTextActivity : ComponentActivity() {
         }
     }
 
-    private fun render(matcher: TibetanMatcher, text: String): UiState {
+    private fun render(
+        matcher: TibetanMatcher,
+        text: String,
+        params: TibetanSegmenter.Params
+    ): UiState {
         val trimmed = text.trim()
         val isLong = TibetanSegmenter.isLongSentence(trimmed)
         if (isLong) {
-            val pairs = matcher.matchSentence(trimmed)
+            val pairs = matcher.matchSentence(trimmed, params)
             val sb = StringBuilder()
             for ((token, res) in pairs) {
                 sb.append(token).append("\n")

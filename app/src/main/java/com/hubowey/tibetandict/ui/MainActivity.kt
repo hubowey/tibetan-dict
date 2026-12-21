@@ -43,6 +43,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LoadingIndicator
@@ -50,9 +51,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -76,10 +79,12 @@ import androidx.compose.ui.unit.dp
 import com.hubowey.tibetandict.R
 import com.hubowey.tibetandict.data.DictionaryManager
 import com.hubowey.tibetandict.data.DictionaryQuery
+import com.hubowey.tibetandict.match.SegmentationSettings
 import com.hubowey.tibetandict.match.TibetanSegmenter
 import com.hubowey.tibetandict.tap.TakeWordAccessibilityService
 import com.hubowey.tibetandict.ui.theme.TibetanDictTheme
 import com.hubowey.tibetandict.util.LogExport
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -257,13 +262,14 @@ class MainActivity : ComponentActivity() {
         var queryText by remember { mutableStateOf("") }
         var outcome by remember { mutableStateOf(DictionaryQuery.Outcome()) }
         var querying by remember { mutableStateOf(false) }
-        var granularity by remember {
-            mutableStateOf(TibetanSegmenter.Granularity.PRECISE)
-        }
+        var params by remember { mutableStateOf(SegmentationSettings.params(context)) }
+        var cursorMode by remember { mutableStateOf(SegmentationSettings.cursorMode(context)) }
+        var showSettings by remember { mutableStateOf(false) }
 
         // Debounce typing, and re-run the query whenever the active dictionary
-        // or the segmentation granularity changes.
-        LaunchedEffect(queryText, dictVersion, granularity) {
+        // or a segmentation parameter changes. Any failure must reset the
+        // loading flag, otherwise the search box stays on a spinner forever.
+        LaunchedEffect(queryText, dictVersion, params) {
             if (queryText.isBlank()) {
                 outcome = DictionaryQuery.Outcome()
                 querying = false
@@ -271,9 +277,17 @@ class MainActivity : ComponentActivity() {
             }
             delay(280L)
             querying = true
-            val result = DictionaryQuery.query(context, queryText, granularity)
-            querying = false
-            outcome = result
+            try {
+                outcome = DictionaryQuery.query(context, queryText, params)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                outcome = DictionaryQuery.Outcome(
+                    error = context.getString(R.string.search_query_failed)
+                )
+            } finally {
+                querying = false
+            }
         }
 
         val exportLogs: () -> Unit = {
@@ -436,9 +450,24 @@ class MainActivity : ComponentActivity() {
                         text = queryText,
                         onText = { queryText = it },
                         direction = outcome.direction,
-                        granularity = granularity,
-                        onGranularity = { granularity = it }
+                        settingsOpen = showSettings,
+                        onToggleSettings = { showSettings = !showSettings }
                     )
+
+                    if (showSettings) {
+                        SegmentationPanel(
+                            params = params,
+                            cursorMode = cursorMode,
+                            onParams = { next ->
+                                params = next
+                                SegmentationSettings.save(context, next)
+                            },
+                            onCursorMode = { on ->
+                                cursorMode = on
+                                SegmentationSettings.setCursorMode(context, on)
+                            }
+                        )
+                    }
 
                     Spacer(Modifier.height(6.dp))
 
@@ -473,8 +502,8 @@ class MainActivity : ComponentActivity() {
         text: String,
         onText: (String) -> Unit,
         direction: DictionaryQuery.Direction,
-        granularity: TibetanSegmenter.Granularity,
-        onGranularity: (TibetanSegmenter.Granularity) -> Unit
+        settingsOpen: Boolean,
+        onToggleSettings: () -> Unit
     ) {
         OutlinedTextField(
             value = text,
@@ -508,25 +537,109 @@ class MainActivity : ComponentActivity() {
                 AssistChip(onClick = {}, label = { Text(label) })
             }
             AssistChip(
-                onClick = {
-                    onGranularity(
-                        if (granularity == TibetanSegmenter.Granularity.PRECISE) {
-                            TibetanSegmenter.Granularity.FINE
-                        } else {
-                            TibetanSegmenter.Granularity.PRECISE
-                        }
-                    )
-                },
+                onClick = onToggleSettings,
                 label = {
                     Text(
-                        if (granularity == TibetanSegmenter.Granularity.PRECISE) {
-                            stringResource(R.string.granularity_precise)
+                        if (settingsOpen) {
+                            stringResource(R.string.settings_hide)
                         } else {
-                            stringResource(R.string.granularity_fine)
+                            stringResource(R.string.settings_title)
                         }
                     )
                 }
             )
+        }
+    }
+
+    /**
+     * Persistent controls for the syllable DAG. The same parameters are read by
+     * the PROCESS_TEXT entry and the accessibility word picker, so changing
+     * them here changes every way of consulting the dictionary.
+     */
+    @OptIn(ExperimentalMaterial3Api::class)
+    @Composable
+    private fun SegmentationPanel(
+        params: TibetanSegmenter.Params,
+        cursorMode: Boolean,
+        onParams: (TibetanSegmenter.Params) -> Unit,
+        onCursorMode: (Boolean) -> Unit
+    ) {
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+            )
+        ) {
+            Column(Modifier.padding(14.dp)) {
+                Text(
+                    stringResource(R.string.settings_granularity),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TibetanSegmenter.Granularity.entries.forEach { mode ->
+                        FilterChip(
+                            selected = params.granularity == mode,
+                            onClick = { onParams(params.copy(granularity = mode)) },
+                            label = {
+                                Text(
+                                    when (mode) {
+                                        TibetanSegmenter.Granularity.COARSE ->
+                                            stringResource(R.string.granularity_coarse)
+                                        TibetanSegmenter.Granularity.PRECISE ->
+                                            stringResource(R.string.granularity_precise)
+                                        TibetanSegmenter.Granularity.FINE ->
+                                            stringResource(R.string.granularity_fine)
+                                    }
+                                )
+                            }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    stringResource(
+                        R.string.settings_long_word,
+                        "%.1f".format(params.longWordBias)
+                    ),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Slider(
+                    value = params.longWordBias.toFloat(),
+                    onValueChange = { onParams(params.copy(longWordBias = it.toDouble())) },
+                    valueRange = SegmentationSettings.MIN_BIAS..SegmentationSettings.MAX_BIAS
+                )
+                Text(
+                    stringResource(R.string.settings_max_syllables, params.maxSyllables),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Slider(
+                    value = params.maxSyllables.toFloat(),
+                    onValueChange = { onParams(params.copy(maxSyllables = it.toInt())) },
+                    valueRange = SegmentationSettings.MIN_SYLLABLES.toFloat()..
+                        SegmentationSettings.MAX_SYLLABLES.toFloat(),
+                    steps = SegmentationSettings.MAX_SYLLABLES -
+                        SegmentationSettings.MIN_SYLLABLES - 1
+                )
+                Spacer(Modifier.height(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            stringResource(R.string.settings_cursor_mode),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            stringResource(R.string.settings_cursor_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(checked = cursorMode, onCheckedChange = onCursorMode)
+                }
+            }
         }
     }
 
@@ -552,6 +665,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             !hasDictionary -> InfoText(stringResource(R.string.search_no_dict), modifier)
+            outcome.error != null -> InfoText(outcome.error!!, modifier)
             outcome.direction == DictionaryQuery.Direction.NONE ->
                 InfoText(stringResource(R.string.search_empty), modifier)
             outcome.hits.isEmpty() && outcome.segments.isEmpty() ->

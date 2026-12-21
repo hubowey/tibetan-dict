@@ -119,9 +119,9 @@ class TibetanMatcher(private val db: DictionarySource) {
      */
     fun matchSentence(
         sentence: String,
-        granularity: TibetanSegmenter.Granularity = TibetanSegmenter.Granularity.PRECISE
+        params: TibetanSegmenter.Params = TibetanSegmenter.Params()
     ): List<Pair<String, Result>> =
-        TibetanSegmenter.segment(sentence, db, granularity).map { seg ->
+        TibetanSegmenter.segment(sentence, db, params).map { seg ->
             val result = when (seg.kind) {
                 TibetanSegmenter.Kind.PARTICLE -> Result(null, "particle", 0.0)
                 else -> try {

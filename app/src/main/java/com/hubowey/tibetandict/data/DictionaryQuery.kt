@@ -1,12 +1,16 @@
 package com.hubowey.tibetandict.data
 
 import android.content.Context
+import com.hubowey.tibetandict.R
+import com.hubowey.tibetandict.match.SegmentationSettings
 import com.hubowey.tibetandict.match.TibetanMatcher
 import com.hubowey.tibetandict.match.TibetanSegmenter
 import kotlin.coroutines.resume
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 
 /**
  * Query facade for the in-app search box. It reuses [TibetanMatcher] and the
@@ -29,26 +33,42 @@ object DictionaryQuery {
         val hits: List<Hit> = emptyList(),
         val segments: List<Pair<String, Hit?>> = emptyList(),
         /** Kind name (WORD / PARTICLE / OOV) for each segment, same order. */
-        val segmentKinds: List<String> = emptyList()
+        val segmentKinds: List<String> = emptyList(),
+        /** Human-readable reason why no result could be produced. */
+        val error: String? = null
     )
 
-    /** Wait for the cached dictionary without blocking the caller. */
+    /**
+     * Wait for the cached dictionary without blocking the caller. The loader
+     * uses a single background thread, so a queued import or index rebuild can
+     * delay the callback; a timeout plus the cached source avoids a query that
+     * hangs forever with a spinner on screen.
+     */
     private suspend fun loadedSource(context: Context): DictionarySource? =
-        suspendCancellableCoroutine { cont ->
-            DictionaryManager.ensureLoaded(context) { source, _ ->
-                if (cont.isActive) cont.resume(source)
+        try {
+            withTimeout(12_000L) {
+                suspendCancellableCoroutine { cont ->
+                    DictionaryManager.ensureLoaded(context) { source, _ ->
+                        if (cont.isActive) cont.resume(source)
+                    }
+                }
             }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            DictionaryManager.active()
         }
 
     suspend fun query(
         context: Context,
         raw: String,
-        granularity: TibetanSegmenter.Granularity = TibetanSegmenter.Granularity.PRECISE
+        params: TibetanSegmenter.Params? = null
     ): Outcome = withContext(Dispatchers.IO) {
         val text = raw.trim()
         if (text.isEmpty()) return@withContext Outcome()
-        val source = loadedSource(context) ?: return@withContext Outcome()
-        val matcher = TibetanMatcher(source)
+        val source = loadedSource(context)
+            ?: return@withContext Outcome(error = context.getString(R.string.search_dict_unavailable))
+        val p = params ?: SegmentationSettings.params(context)
 
         // Direction is inferred from the script: Chinese input reverses the
         // lookup, Tibetan input goes through the tiered tolerant matcher.
@@ -80,33 +100,41 @@ object DictionaryQuery {
         if (TibetanSegmenter.isLongSentence(text)) {
             // Syllable DAG + Viterbi instead of greedy character-level matching.
             val segs = try {
-                TibetanSegmenter.segment(text, source, granularity)
+                TibetanSegmenter.segment(text, source, p)
             } catch (_: Throwable) {
                 emptyList()
             }
-            val segments = segs.map { seg ->
-                val entry = try {
-                    source.lookupExact(seg.lookupForm)
-                } catch (_: Throwable) {
-                    null
+            if (segs.isNotEmpty()) {
+                val segments = segs.map { seg ->
+                    val entry = try {
+                        source.lookupExact(seg.lookupForm)
+                    } catch (_: Throwable) {
+                        null
+                    }
+                    seg.text to entry?.let { Hit(it.headword, it.senses, "segment") }
                 }
-                seg.text to entry?.let { Hit(it.headword, it.senses, "segment") }
+                return@withContext Outcome(
+                    Direction.TIBETAN,
+                    segments = segments,
+                    segmentKinds = segs.map { it.kind.name }
+                )
             }
-            return@withContext Outcome(
-                Direction.TIBETAN,
-                segments = segments,
-                segmentKinds = segs.map { it.kind.name }
-            )
+            // Segmentation failed (e.g. a backend without full enumeration):
+            // fall through to tolerant single-word matching rather than
+            // returning an empty screen.
         }
+        Outcome(Direction.TIBETAN, wordHits(text, source))
+    }
 
+    /** Tiered match plus prefix/syllable candidate recall for a short input. */
+    private fun wordHits(text: String, source: DictionarySource): List<Hit> {
+        val matcher = TibetanMatcher(source)
         val hits = linkedMapOf<String, Hit>()
         try {
             val best = matcher.match(text)
             best.entry?.let { hits[it.headword] = Hit(it.headword, it.senses, best.tier) }
         } catch (_: Throwable) {
         }
-        // Candidate recall makes the search box useful even for partial or
-        // slightly wrong Tibetan input, matching the "guess similar words" goal.
         val candidates = linkedSetOf<String>()
         try { candidates.addAll(source.recallByPrefix(text, 12)) } catch (_: Throwable) {}
         try {
@@ -119,7 +147,7 @@ object DictionaryQuery {
                 ?: continue
             hits[entry.headword] = Hit(entry.headword, entry.senses, "candidate")
         }
-        Outcome(Direction.TIBETAN, hits.values.toList())
+        return hits.values.toList()
     }
 
     private fun isChineseInput(text: String): Boolean =

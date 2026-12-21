@@ -22,7 +22,9 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.hubowey.tibetandict.R
+import com.hubowey.tibetandict.data.DictionaryManager
 import com.hubowey.tibetandict.data.DictionaryQuery
+import com.hubowey.tibetandict.match.SegmentationSettings
 import kotlinx.coroutines.runBlocking
 import kotlin.math.abs
 
@@ -43,6 +45,7 @@ class TakeWordAccessibilityService : AccessibilityService() {
         private const val BUBBLE_DP = 52
         private const val MAX_NODES = 400
         private const val PICK_GRACE_MS = 350L
+        private const val CARET_DEBOUNCE_MS = 160L
 
         /** Whether the system has bound this service; read by the settings UI. */
         @Volatile
@@ -77,11 +80,17 @@ class TakeWordAccessibilityService : AccessibilityService() {
     private var bubble: View? = null
     private var overlay: View? = null
     private var resultCard: TapResultCard? = null
+    private var popup: TapPopupCard? = null
     // Read from the accessibility-event binder thread and written on main.
     @Volatile
     private var inPickMode = false
     private var pickSince = 0L
     private var querySeq = 0
+    private var caretSeq = 0
+    private var lastWord: String? = null
+    private var pendingText = ""
+    private var pendingCaret = 0
+    private val caretTask = Runnable { processCaret(pendingText, pendingCaret) }
 
     override fun onCreate() {
         super.onCreate()
@@ -94,20 +103,158 @@ class TakeWordAccessibilityService : AccessibilityService() {
         installBubble()
     }
 
-    /** A window change invalidates the captured tree, so leave one-shot mode. */
+    /**
+     * Two modes: a live caret lookup (default) and the one-shot hotzone picker
+     * used as a fallback for non-editable text. Only a real window switch
+     * invalidates captured bounds; content-change events used to dismiss the
+     * overlay before the user could tap it.
+     */
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (inPickMode && SystemClock.elapsedRealtime() - pickSince > PICK_GRACE_MS) {
-            // Events arrive on a binder thread; window removal must run on main.
-            handler.post { exitPickMode() }
+        if (event == null) return
+        val type = event.eventType
+        if (inPickMode) {
+            if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+                SystemClock.elapsedRealtime() - pickSince > PICK_GRACE_MS
+            ) {
+                // Events arrive on a binder thread; window removal must run on main.
+                handler.post { exitPickMode() }
+            }
+            return
         }
+        if (isCaretEvent(type) && SegmentationSettings.cursorMode(this)) {
+            onCaretEvent(event)
+        }
+    }
+
+    private fun isCaretEvent(type: Int): Boolean = when (type) {
+        AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED,
+        AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED,
+        AccessibilityEvent.TYPE_VIEW_FOCUSED,
+        AccessibilityEvent.TYPE_VIEW_CLICKED -> true
+        else -> false
+    }
+
+    /** Read the node text and caret, then debounce the lookup on the main thread. */
+    private fun onCaretEvent(event: AccessibilityEvent) {
+        // Do not overlay our own UI; the in-app search box already queries.
+        if (event.packageName?.toString() == packageName) return
+        var node: AccessibilityNodeInfo? = null
+        var text: String? = null
+        var caret = -1
+        try {
+            node = event.source
+            if (node != null) {
+                text = node.text?.toString()
+                caret = node.textSelectionStart
+                if (caret < 0) caret = node.textSelectionEnd
+            }
+        } catch (_: Throwable) {
+        }
+        if (text == null) {
+            text = try {
+                event.text?.joinToString("")
+            } catch (_: Throwable) {
+                null
+            }
+        }
+        if (caret < 0) {
+            caret = try {
+                event.fromIndex
+            } catch (_: Throwable) {
+                -1
+            }
+        }
+        if (node != null && Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            try {
+                node.recycle()
+            } catch (_: Throwable) {
+            }
+        }
+        // Without a caret/selection index there is no "word under the caret";
+        // guessing position 0 would pop up a definition on every focus change.
+        if (text.isNullOrBlank() || caret < 0) return
+        pendingText = text
+        pendingCaret = caret.coerceAtMost(text.length)
+        caretSeq++
+        handler.removeCallbacks(caretTask)
+        handler.postDelayed(caretTask, CARET_DEBOUNCE_MS)
+    }
+
+    private fun processCaret(text: String, caret: Int) {
+        if (!isConnected || !SegmentationSettings.cursorMode(this)) return
+        val params = SegmentationSettings.params(this)
+        val word = try {
+            CursorWordPicker.pick(text, caret, DictionaryManager.active(), params)
+        } catch (_: Throwable) {
+            null
+        }
+        if (word.isNullOrBlank()) {
+            handler.post { removePopup() }
+            return
+        }
+        if (word == lastWord) return
+        lastWord = word
+        val seq = caretSeq
+        Thread({
+            val outcome = try {
+                runBlocking { DictionaryQuery.query(this@TakeWordAccessibilityService, word, params) }
+            } catch (t: Throwable) {
+                Log.e(TAG, "Caret query failed", t)
+                null
+            }
+            val rendered = renderOutcome(outcome, word)
+            handler.post {
+                if (isConnected && seq == caretSeq && SegmentationSettings.cursorMode(this)) {
+                    showPopup(rendered)
+                }
+            }
+        }, "tap-caret-query").start()
+    }
+
+    private fun showPopup(body: String) {
+        var card = popup
+        if (card == null) {
+            card = TapPopupCard(
+                this,
+                palette,
+                getString(R.string.tap_cursor_title),
+                onClose = { removePopup() }
+            )
+            try {
+                wm.addView(card, popupParams())
+                popup = card
+            } catch (t: Throwable) {
+                Log.e(TAG, "Unable to show live lookup popup", t)
+                return
+            }
+        }
+        card.setBody(body)
+    }
+
+    private fun popupParams(): WindowManager.LayoutParams =
+        baseParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            x = 0
+            y = (resources.displayMetrics.heightPixels * 0.16f).toInt()
+        }
+
+    private fun removePopup() {
+        removeView(popup)
+        popup = null
+        lastWord = null
     }
 
     override fun onInterrupt() {}
 
     override fun onDestroy() {
         isConnected = false
+        handler.removeCallbacks(caretTask)
         exitPickMode()
         removeResult()
+        removePopup()
         removeBubble()
         super.onDestroy()
     }
@@ -289,6 +436,7 @@ class TakeWordAccessibilityService : AccessibilityService() {
     private fun enterPickMode() {
         if (inPickMode) return
         removeResult()
+        removePopup()
         Thread({
             val nodes = try {
                 captureNodes()
@@ -374,6 +522,7 @@ class TakeWordAccessibilityService : AccessibilityService() {
 
     private fun renderOutcome(outcome: DictionaryQuery.Outcome?, raw: String): String {
         if (outcome == null) return getString(R.string.tap_result_empty) + "\n\n" + raw.trim()
+        outcome.error?.let { return it + "\n\n" + raw.trim() }
         val sb = StringBuilder(raw.trim()).append("\n\n")
         if (outcome.segments.isNotEmpty()) {
             for ((index, pair) in outcome.segments.withIndex()) {

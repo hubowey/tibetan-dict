@@ -34,6 +34,12 @@ class MdxDictionary(private val path: String) : DictionarySource {
         // Bound Chinese reverse lookup: MDX has no definition index, so scanning
         // is inherently linear. Cap it to keep the UI responsive.
         private const val REVERSE_SCAN_LIMIT = 2000
+        // Many MDX dictionaries embed a stylesheet in every article; dropping
+        // only the tags leaves texts like "p{margin:0}" in the plain definition.
+        private val STYLE_BLOCK = Regex("(?is)<(style|script|head)\\b[^>]*>.*?</\\1>")
+        private val HTML_COMMENT = Regex("(?s)<!--.*?-->")
+        private val HTML_TAG = Regex("<[^>]+>")
+        private val WHITESPACE = Regex("\\s+")
     }
 
     /** Enumerate all headwords once (thread-safe) and cache the result. */
@@ -79,8 +85,12 @@ class MdxDictionary(private val path: String) : DictionarySource {
     }
 
     private fun plain(html: String): String {
-        return Normalizer.normalize(html.replace(Regex("<[^>]+>"), " "), Normalizer.Form.NFC)
-            .replace(Regex("\\s+"), " ").trim()
+        val stripped = HTML_TAG.replace(STYLE_BLOCK.replace(HTML_COMMENT.replace(html, " "), " "), " ")
+        val decoded = stripped
+            .replace("&nbsp;", " ").replace("&amp;", "&")
+            .replace("&lt;", "<").replace("&gt;", ">")
+            .replace("&quot;", "\"").replace("&#39;", "'")
+        return Normalizer.normalize(WHITESPACE.replace(decoded, " "), Normalizer.Form.NFC).trim()
     }
 
     private fun entryOf(word: String): Entry? {

@@ -17,8 +17,19 @@ import kotlin.math.ln
  */
 object TibetanSegmenter {
 
-    enum class Granularity { PRECISE, FINE }
+    enum class Granularity { COARSE, PRECISE, FINE }
     enum class Kind { WORD, PARTICLE, OOV }
+
+    /**
+     * Exposed as user settings: COARSE favours long compounds, FINE favours
+     * short words, and [longWordBias] scales every dictionary-word gain while
+     * leaving the particle/OOV penalties fixed.
+     */
+    data class Params(
+        val granularity: Granularity = Granularity.PRECISE,
+        val maxSyllables: Int = 8,
+        val longWordBias: Double = 1.0
+    )
 
     data class Segment(
         /** Surface form without a trailing tsheg. */
@@ -28,7 +39,6 @@ object TibetanSegmenter {
         val lookupForm: String
     )
 
-    private const val MAX_SYLLABLES = 8
     private const val PARTICLE_GAIN = 0.9
 
     /**
@@ -100,10 +110,13 @@ object TibetanSegmenter {
     private fun syllables(clause: String): List<String> =
         clause.split(TSHEG).map { it.trim() }.filter { it.isNotEmpty() }
 
-    private fun wordGain(k: Int, mode: Granularity): Double = when (mode) {
-        Granularity.PRECISE -> 2.2 * k - 0.6
+    private fun wordGain(k: Int, params: Params): Double = when (params.granularity) {
+        // Steeper than PRECISE: one long compound beats several short words.
+        Granularity.COARSE -> (3.0 * k - 0.8) * params.longWordBias
+        Granularity.PRECISE -> (2.2 * k - 0.6) * params.longWordBias
         // Sub-linear gain makes two short words beat one long compound.
-        Granularity.FINE -> 1.0 + 1.5 * ln(k.toDouble() + 1.0) / ln(2.0)
+        Granularity.FINE -> (1.0 + 1.5 * ln(k.toDouble() + 1.0) / ln(2.0)) *
+            params.longWordBias
     }
 
     /** Strip a bound formative if the remainder is a real headword. */
@@ -119,7 +132,7 @@ object TibetanSegmenter {
     fun segment(
         sentence: String,
         source: DictionarySource,
-        granularity: Granularity = Granularity.PRECISE
+        params: Params = Params()
     ): List<Segment> {
         val vocab = SegmentVocab.get(source)
         val out = ArrayList<Segment>()
@@ -137,7 +150,7 @@ object TibetanSegmenter {
 
             for (i in 0 until n) {
                 if (best[i] == Double.NEGATIVE_INFINITY) continue
-                val limit = minOf(MAX_SYLLABLES, n - i)
+                val limit = minOf(params.maxSyllables, n - i)
                 val sb = StringBuilder()
                 for (k in 1..limit) {
                     if (k > 1) sb.append(TSHEG)
@@ -149,7 +162,7 @@ object TibetanSegmenter {
                     // a real headword; score it just below a clean match.
                     val stem = if (exact) w else restoreStem(w, vocab)
                     if (exact || stem != w) {
-                        val g = wordGain(k, granularity) - if (exact) 0.0 else 0.8
+                        val g = wordGain(k, params) - if (exact) 0.0 else 0.8
                         if (best[i] + g > best[i + k]) {
                             best[i + k] = best[i] + g
                             from[i + k] = i
