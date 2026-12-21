@@ -1,0 +1,37 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
+
+android {
+    namespace 'com.example.tibetandict'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.example.tibetandict'
+        minSdk 23          // ACTION_PROCESS_TEXT requires API 23+
+        targetSdk 35
+        versionCode 1
+        versionName '1.0'
+    }
+}
+
+dependencies {
+    implementation 'androidx.appcompat:appcompat:1.7.0'
+    implementation 'com.google.android.material:material:1.12.0'
+    implementation 'androidx.core:core-ktx:1.13.1'
+    implementation 'androidx.activity:activity-ktx:1.9.3'  // ActivityResultContracts (SAF import)
+
+    // mdict4j: parse the imported .mdx directly on device.
+    // All transitive deps are pinned explicitly for reproducible Android builds.
+    implementation('tokyo.northside:mdict4j:0.5.4') {
+        exclude group: 'org.jetbrains', module: 'annotations'
+    }
+    implementation 'com.fasterxml.jackson.core:jackson-core:2.14.2'
+    implementation 'com.fasterxml.jackson.core:jackson-databind:2.14.2'
+    implementation 'com.fasterxml.jackson.dataformat:jackson-dataformat-xml:2.14.2'
+    implementation 'org.codehaus.woodstox:stax2-api:4.2.1'   // required by jackson-dataformat-xml
+    implementation 'org.bouncycastle:bcprov-jdk18on:1.72'    // MDX index decryption
+    implementation 'org.anarres.lzo:lzo-core:1.0.6'          // MDX record decompression
+    implementation 'com.github.takawitter:trie4j:0.9.8'
+}

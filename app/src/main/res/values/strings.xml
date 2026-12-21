@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">藏汉词典</string>
+    <string name="process_text_label">藏中翻译</string>
+    <string name="db_missing">词库未就绪</string>
+    <string name="db_missing_hint">请把 dict.db 放到应用私有目录后重试。</string>
+    <string name="no_text">没有收到文本</string>
+    <string name="no_match">未找到匹配，原文如下：</string>
+    <string name="segmented_count">已分词，共 %1$d 段</string>
+    <string name="match_header">%1$s · %2$s</string>
+    <string name="tier_exact">精确匹配</string>
+    <string name="tier_stem">词干匹配</string>
+    <string name="tier_guess">猜你想查</string>
+    <string name="tier_similar">相似词</string>
+    <string name="tier_reverse">中文反查</string>
+    <string name="import_dict">导入词典</string>
+    <string name="import_hint">选择 .mdx 词典文件（推荐，直接查询无需转换），或已转换的 .db 数据库。文件仅保存在本机，不会上传。</string>
+    <string name="import_success">已导入并加载：%1$s</string>
+    <string name="import_failed">导入失败，请确认文件是 .mdx 或 .db 格式</string>
+    <string name="import_current">当前词典：%1$s（%2$d MB）</string>
+    <string name="import_none">尚未导入词典。点击上方按钮从本地选择。</string>
+</resources>

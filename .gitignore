@@ -1,0 +1,10 @@
+# Generated dictionary database (regenerate with tools/build_dict.py)
+database/*.db
+
+# Gradle / Android build output
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+captures/
