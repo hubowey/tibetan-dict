@@ -114,8 +114,12 @@ class ProcessTextActivity : ComponentActivity() {
             val pairs = matcher.matchSentence(trimmed)
             val sb = StringBuilder()
             for ((token, res) in pairs) {
-                val meaning = res.entry?.senses?.firstOrNull()?.plain?.take(80)
                 sb.append(token).append("\n")
+                val meaning = if (res.tier == "particle") {
+                    getString(R.string.segment_particle)
+                } else {
+                    res.entry?.senses?.firstOrNull()?.plain?.take(80)
+                }
                 sb.append("  → ").append(meaning ?: "—").append("\n\n")
             }
             return UiState.Result(getString(R.string.segmented_count, pairs.size), sb.toString(), emptyList())

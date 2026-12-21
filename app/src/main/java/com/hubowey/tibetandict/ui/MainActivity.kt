@@ -76,6 +76,7 @@ import androidx.compose.ui.unit.dp
 import com.hubowey.tibetandict.R
 import com.hubowey.tibetandict.data.DictionaryManager
 import com.hubowey.tibetandict.data.DictionaryQuery
+import com.hubowey.tibetandict.match.TibetanSegmenter
 import com.hubowey.tibetandict.tap.TakeWordAccessibilityService
 import com.hubowey.tibetandict.ui.theme.TibetanDictTheme
 import com.hubowey.tibetandict.util.LogExport
@@ -241,10 +242,13 @@ class MainActivity : ComponentActivity() {
         var queryText by remember { mutableStateOf("") }
         var outcome by remember { mutableStateOf(DictionaryQuery.Outcome()) }
         var querying by remember { mutableStateOf(false) }
+        var granularity by remember {
+            mutableStateOf(TibetanSegmenter.Granularity.PRECISE)
+        }
 
         // Debounce typing, and re-run the query whenever the active dictionary
-        // changes so an import immediately refreshes the results on screen.
-        LaunchedEffect(queryText, dictVersion) {
+        // or the segmentation granularity changes.
+        LaunchedEffect(queryText, dictVersion, granularity) {
             if (queryText.isBlank()) {
                 outcome = DictionaryQuery.Outcome()
                 querying = false
@@ -252,7 +256,7 @@ class MainActivity : ComponentActivity() {
             }
             delay(280L)
             querying = true
-            val result = DictionaryQuery.query(context, queryText)
+            val result = DictionaryQuery.query(context, queryText, granularity)
             querying = false
             outcome = result
         }
@@ -411,7 +415,9 @@ class MainActivity : ComponentActivity() {
                     SearchField(
                         text = queryText,
                         onText = { queryText = it },
-                        direction = outcome.direction
+                        direction = outcome.direction,
+                        granularity = granularity,
+                        onGranularity = { granularity = it }
                     )
 
                     Spacer(Modifier.height(6.dp))
@@ -420,6 +426,7 @@ class MainActivity : ComponentActivity() {
                         outcome = outcome,
                         querying = querying,
                         queryText = queryText,
+                        segmentKinds = outcome.segmentKinds,
                         hasDictionary = DictionaryManager.importedFile(context) != null,
                         modifier = Modifier
                             .weight(1f)
@@ -445,7 +452,9 @@ class MainActivity : ComponentActivity() {
     private fun SearchField(
         text: String,
         onText: (String) -> Unit,
-        direction: DictionaryQuery.Direction
+        direction: DictionaryQuery.Direction,
+        granularity: TibetanSegmenter.Granularity,
+        onGranularity: (TibetanSegmenter.Granularity) -> Unit
     ) {
         OutlinedTextField(
             value = text,
@@ -466,15 +475,38 @@ class MainActivity : ComponentActivity() {
             shape = MaterialTheme.shapes.extraLarge,
             modifier = Modifier.fillMaxWidth()
         )
-        if (direction != DictionaryQuery.Direction.NONE) {
-            val label = if (direction == DictionaryQuery.Direction.CHINESE) {
-                stringResource(R.string.search_direction_chinese)
-            } else {
-                stringResource(R.string.search_direction_tibetan)
-            }
-            Row(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (direction != DictionaryQuery.Direction.NONE) {
+                val label = if (direction == DictionaryQuery.Direction.CHINESE) {
+                    stringResource(R.string.search_direction_chinese)
+                } else {
+                    stringResource(R.string.search_direction_tibetan)
+                }
                 AssistChip(onClick = {}, label = { Text(label) })
             }
+            AssistChip(
+                onClick = {
+                    onGranularity(
+                        if (granularity == TibetanSegmenter.Granularity.PRECISE) {
+                            TibetanSegmenter.Granularity.FINE
+                        } else {
+                            TibetanSegmenter.Granularity.PRECISE
+                        }
+                    )
+                },
+                label = {
+                    Text(
+                        if (granularity == TibetanSegmenter.Granularity.PRECISE) {
+                            stringResource(R.string.granularity_precise)
+                        } else {
+                            stringResource(R.string.granularity_fine)
+                        }
+                    )
+                }
+            )
         }
     }
 
@@ -483,6 +515,7 @@ class MainActivity : ComponentActivity() {
         outcome: DictionaryQuery.Outcome,
         querying: Boolean,
         queryText: String,
+        segmentKinds: List<String>,
         hasDictionary: Boolean,
         modifier: Modifier = Modifier
     ) {
@@ -511,7 +544,7 @@ class MainActivity : ComponentActivity() {
                     item { SectionLabel(stringResource(R.string.search_tokenized, outcome.segments.size)) }
                     items(outcome.segments.size) { index ->
                         val (token, hit) = outcome.segments[index]
-                        SegmentCard(token, hit)
+                        SegmentCard(token, hit, segmentKinds.getOrElse(index) { "WORD" })
                     }
                 } else {
                     item { SectionLabel(stringResource(R.string.search_results, outcome.hits.size)) }
@@ -623,7 +656,8 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun SegmentCard(token: String, hit: DictionaryQuery.Hit?) {
+    private fun SegmentCard(token: String, hit: DictionaryQuery.Hit?, kind: String) {
+        val isParticle = kind == "PARTICLE"
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.medium,
@@ -636,11 +670,19 @@ class MainActivity : ComponentActivity() {
                 Text(
                     token.trim(),
                     style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.primary
+                    color = if (isParticle) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    }
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    hit?.senses?.firstOrNull()?.plain?.take(160) ?: "—",
+                    when {
+                        isParticle -> stringResource(R.string.segment_particle)
+                        else -> hit?.senses?.firstOrNull()?.plain?.take(160)
+                            ?: stringResource(R.string.segment_oov)
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

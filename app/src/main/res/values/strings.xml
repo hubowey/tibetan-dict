@@ -61,4 +61,9 @@
     <string name="tap_result_empty">未找到匹配</string>
     <string name="tap_result_querying">正在查询…</string>
     <string name="tap_bubble_desc">屏幕取词</string>
+
+    <string name="granularity_precise">切分：精确优先</string>
+    <string name="granularity_fine">切分：细粒度</string>
+    <string name="segment_particle">虚词（无需查询）</string>
+    <string name="segment_oov">未收录，试试相近音节</string>
 </resources>

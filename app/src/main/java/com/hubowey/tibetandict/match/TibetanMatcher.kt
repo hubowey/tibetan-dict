@@ -112,39 +112,26 @@ class TibetanMatcher(private val db: DictionarySource) {
     }
 
     /**
-     * Segment a long sentence and match each token by maximum matching
-     * against the dictionary headword set. Returns headword -> result pairs.
+     * Segment a long sentence on syllable boundaries and match each token.
+     * The DAG / Viterbi path lives in [TibetanSegmenter]; this wrapper keeps
+     * the token-to-Result shape consumed by the PROCESS_TEXT entry point.
      */
-    fun matchSentence(sentence: String): List<Pair<String, Result>> {
-        val clean = Normalizer.normalize(sentence, Normalizer.Form.NFC)
-        val sentences = clean.split('།').filter { it.isNotBlank() }
-        val vocab = lazy { db.allHeadwords().toHashSet() }
-        val out = mutableListOf<Pair<String, Result>>()
-        for (part in sentences) {
-            var i = 0
-            val chars = part.trim().toCharArray()
-            while (i < chars.size) {
-                if (chars[i].isWhitespace()) { i++; continue }
-                // Maximum forward matching: try the longest headword first.
-                var matched: String? = null
-                var end = i
-                for (j in (chars.size - 1) downTo i + 1) {
-                    val candidate = String(chars, i, j - i)
-                    if (candidate in vocab.value) { matched = candidate; end = j; break }
+    fun matchSentence(
+        sentence: String,
+        granularity: TibetanSegmenter.Granularity = TibetanSegmenter.Granularity.PRECISE
+    ): List<Pair<String, Result>> =
+        TibetanSegmenter.segment(sentence, db, granularity).map { seg ->
+            val result = when (seg.kind) {
+                TibetanSegmenter.Kind.PARTICLE -> Result(null, "particle", 0.0)
+                else -> try {
+                    db.lookupExact(seg.lookupForm)?.let { Result(it, "A", 1.0) }
+                        ?: match(seg.text)
+                } catch (_: Throwable) {
+                    match(seg.text)
                 }
-                val token = matched ?: run {
-                    // Fall back to one syllable (tsheg-delimited).
-                    var e = i
-                    while (e < chars.size && chars[e] != TSHEG) e++
-                    if (e < chars.size) e++ // include the tsheg
-                    String(chars, i, e - i)
-                }
-                if (token.isNotBlank()) out.add(token to match(token))
-                i = maxOf(end, i + 1)
             }
+            seg.text to result
         }
-        return out
-    }
 
     private fun isChinese(s: String): Boolean = s.any { it.code in 0x4E00..0x9FFF }
 }

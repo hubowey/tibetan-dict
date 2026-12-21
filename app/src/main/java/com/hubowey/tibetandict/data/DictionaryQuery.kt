@@ -2,6 +2,7 @@ package com.hubowey.tibetandict.data
 
 import android.content.Context
 import com.hubowey.tibetandict.match.TibetanMatcher
+import com.hubowey.tibetandict.match.TibetanSegmenter
 import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -26,7 +27,9 @@ object DictionaryQuery {
     data class Outcome(
         val direction: Direction = Direction.NONE,
         val hits: List<Hit> = emptyList(),
-        val segments: List<Pair<String, Hit?>> = emptyList()
+        val segments: List<Pair<String, Hit?>> = emptyList(),
+        /** Kind name (WORD / PARTICLE / OOV) for each segment, same order. */
+        val segmentKinds: List<String> = emptyList()
     )
 
     /** Wait for the cached dictionary without blocking the caller. */
@@ -37,7 +40,11 @@ object DictionaryQuery {
             }
         }
 
-    suspend fun query(context: Context, raw: String): Outcome = withContext(Dispatchers.IO) {
+    suspend fun query(
+        context: Context,
+        raw: String,
+        granularity: TibetanSegmenter.Granularity = TibetanSegmenter.Granularity.PRECISE
+    ): Outcome = withContext(Dispatchers.IO) {
         val text = raw.trim()
         if (text.isEmpty()) return@withContext Outcome()
         val source = loadedSource(context) ?: return@withContext Outcome()
@@ -71,14 +78,25 @@ object DictionaryQuery {
         }
 
         if (isLongSentence(text)) {
-            val segments = try {
-                matcher.matchSentence(text).map { (token, res) ->
-                    token to res.entry?.let { Hit(it.headword, it.senses, res.tier) }
-                }
+            // Syllable DAG + Viterbi instead of greedy character-level matching.
+            val segs = try {
+                TibetanSegmenter.segment(text, source, granularity)
             } catch (_: Throwable) {
                 emptyList()
             }
-            return@withContext Outcome(Direction.TIBETAN, segments = segments)
+            val segments = segs.map { seg ->
+                val entry = try {
+                    source.lookupExact(seg.lookupForm)
+                } catch (_: Throwable) {
+                    null
+                }
+                seg.text to entry?.let { Hit(it.headword, it.senses, "segment") }
+            }
+            return@withContext Outcome(
+                Direction.TIBETAN,
+                segments = segments,
+                segmentKinds = segs.map { it.kind.name }
+            )
         }
 
         val hits = linkedMapOf<String, Hit>()
@@ -107,6 +125,7 @@ object DictionaryQuery {
     private fun isChineseInput(text: String): Boolean =
         text.none { it.code in 0x0F00..0x0FFF } && text.any { it.code in 0x4E00..0x9FFF }
 
+    /** ~6 syllables, or any Tibetan clause terminator. */
     private fun isLongSentence(text: String): Boolean =
-        text.count { it == '\u0f0b' } >= 4 || text.contains('\u0f0d')
+        text.count { it == '\u0f0b' } >= 5 || text.any { it.code in 0x0F0D..0x0F14 }
 }
