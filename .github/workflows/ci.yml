@@ -1,0 +1,81 @@
+# Unit-test verification workflow: runs on pull requests touching code
+# paths (plus manual dispatch). Incremental to android.yml, which stays
+# the manual release pipeline.
+name: CI
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'app/**'
+      - 'apkkit/**'
+      - '*.gradle'
+      - '*.gradle.kts'
+      - 'gradle.properties'
+      - 'gradle/**'
+      - 'translations/**'
+      - 'language-packs/**'
+      - '.github/workflows/ci.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Grant execute permission
+        run: chmod +x gradlew
+
+      # Same patch as android.yml so behavior matches the release pipeline.
+      - name: Patch incompatible Material attribute
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          old = "android.R.attr.colorPrimaryContainer"
+          new = "com.google.android.material.R.attr.colorPrimary"
+
+          count = 0
+          for path in Path(".").rglob("*.java"):
+              source = path.read_text()
+              updated = source.replace(old, new)
+              if updated != source:
+                  path.write_text(updated)
+                  count += source.count(old)
+                  print(f"Patched: {path}")
+
+          print(f"Total replacements: {count}")
+          PY
+
+      - name: Run mpio C tests
+        run: |
+          tmpdir="$(mktemp -d)"
+          trap 'rm -rf "$tmpdir"' EXIT
+          for src in app/src/test/c-mpio/*_test.c; do
+            bin="$tmpdir/$(basename "$src" .c)"
+            echo "Compiling $src"
+            gcc -pthread -Wall -Wextra -o "$bin" "$src"
+            echo "Running $bin"
+            "$bin" "$tmpdir"
+          done
+
+      - name: Run Unit Tests
+        run: ./gradlew test
