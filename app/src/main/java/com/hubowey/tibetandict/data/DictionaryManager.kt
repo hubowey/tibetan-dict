@@ -25,6 +25,12 @@ object DictionaryManager {
 
     private const val MDX_FILE = "dictionary.mdx"
     private const val DB_FILE = "dict.db"
+    private const val BUILD_DB_FILE = "dict.db.build"
+
+    /** Entry counts of the most recent custom glossary import, for the UI. */
+    @Volatile
+    var lastImportStats: GlossaryImporter.Stats? = null
+        private set
 
     private val loader = Executors.newSingleThreadExecutor { r ->
         Thread(r, "dict-loader").apply { isDaemon = true }
@@ -126,18 +132,36 @@ object DictionaryManager {
             if (idx >= 0 && c.moveToFirst()) c.getString(idx) else null
         } ?: uri.lastPathSegment ?: ""
 
-        val targetName = when {
-            displayName.endsWith(".mdx", ignoreCase = true) -> MDX_FILE
+        val kind = when {
+            displayName.endsWith(".mdx", ignoreCase = true) -> Kind.MDX
             displayName.endsWith(".db", ignoreCase = true) ||
-                displayName.endsWith(".sqlite", ignoreCase = true) -> DB_FILE
+                displayName.endsWith(".sqlite", ignoreCase = true) -> Kind.DB
+            displayName.endsWith(".tsv", ignoreCase = true) ||
+                displayName.endsWith(".txt", ignoreCase = true) ||
+                displayName.endsWith(".csv", ignoreCase = true) -> Kind.GLOSSARY
             else -> throw IOException("Unsupported dictionary format: $displayName")
         }
 
-        val target = File(context.filesDir, targetName)
-        val tmp = File(context.filesDir, "$targetName.tmp")
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            tmp.outputStream().use { output -> input.copyTo(output) }
-        } ?: throw IOException("Cannot open the selected file")
+        val target = File(context.filesDir, if (kind == Kind.MDX) MDX_FILE else DB_FILE)
+        val tmp = File(context.filesDir, if (kind == Kind.GLOSSARY) BUILD_DB_FILE else "${target.name}.tmp")
+
+        if (kind == Kind.GLOSSARY) {
+            // Build the SQLite database locally from the word list; the source
+            // text is never stored, so the active dictionary stays one file.
+            try {
+                lastImportStats = context.contentResolver.openInputStream(uri)?.use { input ->
+                    GlossaryImporter.convert(input, tmp)
+                } ?: throw IOException("Cannot open the selected file")
+            } catch (t: Throwable) {
+                tmp.delete()
+                throw t
+            }
+        } else {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                tmp.outputStream().use { output -> input.copyTo(output) }
+            } ?: throw IOException("Cannot open the selected file")
+            lastImportStats = null
+        }
 
         // Atomic-ish replacement: remove the old target, then rename the temp file.
         if (target.exists() && !target.delete()) {
@@ -150,7 +174,7 @@ object DictionaryManager {
         }
 
         // Only one format is active at a time; the freshest import wins.
-        val other = File(context.filesDir, if (targetName == MDX_FILE) DB_FILE else MDX_FILE)
+        val other = File(context.filesDir, if (target.name == MDX_FILE) DB_FILE else MDX_FILE)
         if (other.exists()) other.delete()
 
         synchronized(this) {
@@ -159,6 +183,8 @@ object DictionaryManager {
             loadedPath = null
         }
     }
+
+    private enum class Kind { MDX, DB, GLOSSARY }
 
     private fun loadBlocking(context: Context, path: String): DictionarySource {
         synchronized(this) {

@@ -3,7 +3,7 @@
     <string name="app_name">藏汉词典</string>
     <string name="process_text_label">藏中翻译</string>
     <string name="db_missing">词库未就绪</string>
-    <string name="db_missing_hint">请先导入 .mdx 或 .db 词典文件。</string>
+    <string name="db_missing_hint">请先导入 .mdx / .db / .tsv 词典文件。</string>
     <string name="no_text">没有收到文本</string>
     <string name="no_match">未找到匹配，原文如下：</string>
     <string name="segmented_count">已分词，共 %1$d 段</string>
@@ -14,9 +14,10 @@
     <string name="tier_similar">相似词</string>
     <string name="tier_reverse">中文反查</string>
     <string name="import_dict">导入词典</string>
-    <string name="import_hint">选择 .mdx 词典文件（推荐，直接查询无需转换），或已转换的 .db 数据库。文件仅保存在本机，不会上传。导出日志仅包含本应用日志，无需任何权限或 root。</string>
+    <string name="import_hint">支持 .mdx 词典、.db 数据库，以及自定义词表 .tsv / .csv / .txt（UTF-8，每行一条，词头与释义用制表符分隔，多个词头行合并为多义项）。文件仅保存在本机。导出日志仅包含本应用日志，无需任何权限或 root。</string>
     <string name="import_success">已导入并加载：%1$s</string>
-    <string name="import_failed">导入失败，请确认文件是 .mdx 或 .db 格式</string>
+    <string name="import_glossary_done">自定义词表已导入：%1$d 个词头，%2$d 条释义</string>
+    <string name="import_failed">导入失败，请确认文件是 .mdx / .db / .tsv / .csv / .txt 格式</string>
     <string name="import_failed_detail">导入失败：%1$s</string>
     <string name="importing">正在导入并加载词典…</string>
     <string name="import_current">当前词典：%1$s（%2$d MB）</string>
@@ -33,4 +34,14 @@
     <string name="export_logs_hint">仅导出本应用日志，无需任何权限或 root。</string>
     <string name="export_logs_done">日志已生成，请选择保存或分享</string>
     <string name="export_logs_empty">未获取到本应用日志（该机型可能限制 logcat）</string>
+    <string name="search_hint">输入藏文或中文，即时查询</string>
+    <string name="search_clear">清空输入</string>
+    <string name="search_direction_tibetan">藏 → 中</string>
+    <string name="search_direction_chinese">中 → 藏</string>
+    <string name="search_empty">输入内容后即时查询，支持藏文长句分词与中文反查</string>
+    <string name="search_no_dict">请先导入词典，再使用查询</string>
+    <string name="search_no_result">未找到匹配，试试更短的词或相近音节</string>
+    <string name="search_results">找到 %1$d 条结果</string>
+    <string name="search_tokenized">长句分词 · %1$d 段</string>
+    <string name="search_searching">正在查询…</string>
 </resources>

@@ -8,8 +8,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
@@ -25,14 +23,19 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ImportContacts
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -40,9 +43,11 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LoadingIndicator
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -52,7 +57,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,6 +71,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.hubowey.tibetandict.R
 import com.hubowey.tibetandict.data.DictionaryManager
+import com.hubowey.tibetandict.data.DictionaryQuery
 import com.hubowey.tibetandict.ui.theme.TibetanDictTheme
 import com.hubowey.tibetandict.util.LogExport
 import kotlinx.coroutines.Dispatchers
@@ -76,9 +81,11 @@ import kotlinx.coroutines.withContext
 
 /**
  * Launcher screen built with Material 3 Expressive components. A spring-driven
- * typewriter splash introduces the app; the user then picks an .mdx or .db via
- * the system file picker. Import and index loading run on a background thread.
- * No storage permission is required (SAF).
+ * typewriter splash introduces the app; the user can then import an .mdx, a
+ * converted .db or a plain-text glossary, export logs, and query the active
+ * dictionary directly from the search box (both Tibetan->Chinese and
+ * Chinese->Tibetan). Import, index loading and queries never run on the main
+ * thread. No storage permission is required (SAF).
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 class MainActivity : ComponentActivity() {
@@ -216,6 +223,25 @@ class MainActivity : ComponentActivity() {
         var importing by remember { mutableStateOf(false) }
         var exporting by remember { mutableStateOf(false) }
         var status by remember { mutableStateOf(readStatus()) }
+        var dictVersion by remember { mutableIntStateOf(0) }
+        var queryText by remember { mutableStateOf("") }
+        var outcome by remember { mutableStateOf(DictionaryQuery.Outcome()) }
+        var querying by remember { mutableStateOf(false) }
+
+        // Debounce typing, and re-run the query whenever the active dictionary
+        // changes so an import immediately refreshes the results on screen.
+        LaunchedEffect(queryText, dictVersion) {
+            if (queryText.isBlank()) {
+                outcome = DictionaryQuery.Outcome()
+                querying = false
+                return@LaunchedEffect
+            }
+            delay(280L)
+            querying = true
+            val result = DictionaryQuery.query(context, queryText)
+            querying = false
+            outcome = result
+        }
 
         val exportLogs: () -> Unit = {
             exporting = true
@@ -251,9 +277,17 @@ class MainActivity : ComponentActivity() {
             DictionaryManager.importAsync(context, uri) { source, error ->
                 importing = false
                 status = readStatus()
+                dictVersion++
                 scope.launch {
                     val msg = if (source != null) {
-                        context.getString(R.string.import_success, source.displayName)
+                        val stats = DictionaryManager.lastImportStats
+                        if (stats != null) {
+                            context.getString(
+                                R.string.import_glossary_done, stats.headwords, stats.senses
+                            )
+                        } else {
+                            context.getString(R.string.import_success, source.displayName)
+                        }
                     } else {
                         val detail = error?.message ?: context.getString(R.string.import_failed)
                         android.util.Log.e(
@@ -282,77 +316,259 @@ class MainActivity : ComponentActivity() {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
                         text = stringResource(R.string.app_tagline),
-                        style = MaterialTheme.typography.displaySmall,
+                        style = MaterialTheme.typography.titleLarge,
                         textAlign = TextAlign.Center
                     )
 
-                    Spacer(Modifier.height(28.dp))
+                    Spacer(Modifier.height(12.dp))
 
                     StatusCard(status = status, importing = importing)
 
-                    Spacer(Modifier.height(36.dp))
+                    Spacer(Modifier.height(14.dp))
 
-                    AnimatedContent(
-                        targetState = importing,
-                        transitionSpec = {
-                            fadeIn(animationSpec = tween(300)) togetherWith fadeOut(animationSpec = tween(300))
-                        },
-                        label = "import-button"
-                    ) { busy ->
-                        if (busy) {
-                            Button(
-                                onClick = {},
-                                enabled = false,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(64.dp)
-                            ) {
-                                LoadingIndicator(modifier = Modifier.size(28.dp))
-                                Spacer(Modifier.size(16.dp))
-                                Text(stringResource(R.string.importing))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        AnimatedContent(
+                            targetState = importing,
+                            transitionSpec = {
+                                fadeIn(animationSpec = tween(300)) togetherWith fadeOut(animationSpec = tween(300))
+                            },
+                            label = "import-button",
+                            modifier = Modifier.weight(1f)
+                        ) { busy ->
+                            if (busy) {
+                                Button(
+                                    onClick = {},
+                                    enabled = false,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(56.dp)
+                                ) {
+                                    LoadingIndicator(modifier = Modifier.size(24.dp))
+                                }
+                            } else {
+                                FilledTonalButton(
+                                    onClick = { importLauncher.launch(arrayOf("*/*")) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(56.dp)
+                                ) {
+                                    Icon(Icons.Filled.ImportContacts, contentDescription = null)
+                                    Spacer(Modifier.size(8.dp))
+                                    Text(stringResource(R.string.import_dict))
+                                }
                             }
-                        } else {
-                            FilledTonalButton(
-                                onClick = { importLauncher.launch(arrayOf("*/*")) },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(64.dp)
-                            ) {
-                                Icon(Icons.Filled.ImportContacts, contentDescription = null)
-                                Spacer(Modifier.size(14.dp))
-                                Text(stringResource(R.string.import_dict))
-                            }
+                        }
+                        OutlinedButton(
+                            onClick = exportLogs,
+                            enabled = !exporting && !importing,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(56.dp)
+                        ) {
+                            Text(stringResource(R.string.export_logs))
                         }
                     }
 
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(16.dp))
 
-                    OutlinedButton(
-                        onClick = exportLogs,
-                        enabled = !exporting && !importing,
+                    SearchField(
+                        text = queryText,
+                        onText = { queryText = it },
+                        direction = outcome.direction
+                    )
+
+                    Spacer(Modifier.height(6.dp))
+
+                    SearchResults(
+                        outcome = outcome,
+                        querying = querying,
+                        hasDictionary = DictionaryManager.importedFile(context) != null,
                         modifier = Modifier
+                            .weight(1f)
                             .fillMaxWidth()
-                            .height(56.dp)
-                    ) {
-                        Text(stringResource(R.string.export_logs))
-                    }
-
-                    Spacer(Modifier.height(20.dp))
+                    )
 
                     Text(
                         text = stringResource(R.string.import_hint),
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp)
                     )
                 }
+            }
+        }
+    }
+
+    @OptIn(ExperimentalMaterial3Api::class)
+    @Composable
+    private fun SearchField(
+        text: String,
+        onText: (String) -> Unit,
+        direction: DictionaryQuery.Direction
+    ) {
+        OutlinedTextField(
+            value = text,
+            onValueChange = onText,
+            singleLine = true,
+            placeholder = { Text(stringResource(R.string.search_hint)) },
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+            trailingIcon = {
+                if (text.isNotEmpty()) {
+                    IconButton(onClick = { onText("") }) {
+                        Icon(
+                            Icons.Filled.Close,
+                            contentDescription = stringResource(R.string.search_clear)
+                        )
+                    }
+                }
+            },
+            shape = MaterialTheme.shapes.extraLarge,
+            modifier = Modifier.fillMaxWidth()
+        )
+        if (direction != DictionaryQuery.Direction.NONE) {
+            val label = if (direction == DictionaryQuery.Direction.CHINESE) {
+                stringResource(R.string.search_direction_chinese)
+            } else {
+                stringResource(R.string.search_direction_tibetan)
+            }
+            Row(modifier = Modifier.fillMaxWidth()) {
+                AssistChip(onClick = {}, label = { Text(label) })
+            }
+        }
+    }
+
+    @Composable
+    private fun SearchResults(
+        outcome: DictionaryQuery.Outcome,
+        querying: Boolean,
+        hasDictionary: Boolean,
+        modifier: Modifier = Modifier
+    ) {
+        when {
+            querying -> Box(modifier, contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    LoadingIndicator(modifier = Modifier.size(48.dp))
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        stringResource(R.string.search_searching),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            !hasDictionary -> InfoText(stringResource(R.string.search_no_dict), modifier)
+            outcome.direction == DictionaryQuery.Direction.NONE ->
+                InfoText(stringResource(R.string.search_empty), modifier)
+            outcome.hits.isEmpty() && outcome.segments.isEmpty() ->
+                InfoText(stringResource(R.string.search_no_result), modifier)
+            else -> LazyColumn(
+                modifier = modifier,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (outcome.segments.isNotEmpty()) {
+                    item { SectionLabel(stringResource(R.string.search_tokenized, outcome.segments.size)) }
+                    items(outcome.segments.size) { index ->
+                        val (token, hit) = outcome.segments[index]
+                        SegmentCard(token, hit)
+                    }
+                } else {
+                    item { SectionLabel(stringResource(R.string.search_results, outcome.hits.size)) }
+                    items(outcome.hits.size) { index -> HitCard(outcome.hits[index]) }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun InfoText(text: String, modifier: Modifier = Modifier) {
+        Box(modifier, contentAlignment = Alignment.Center) {
+            Text(
+                text,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 24.dp)
+            )
+        }
+    }
+
+    @Composable
+    private fun SectionLabel(text: String) {
+        Text(
+            text,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(vertical = 4.dp)
+        )
+    }
+
+    @Composable
+    private fun HitCard(hit: DictionaryQuery.Hit) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.medium,
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurface
+            )
+        ) {
+            Column(Modifier.padding(18.dp)) {
+                Text(
+                    hit.headword,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Spacer(Modifier.height(8.dp))
+                val senses = hit.senses.take(3)
+                if (senses.isEmpty()) {
+                    Text("—", style = MaterialTheme.typography.bodyMedium)
+                } else {
+                    senses.forEachIndexed { index, sense ->
+                        if (index > 0) Spacer(Modifier.height(6.dp))
+                        Text(
+                            sense.plain.take(400),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun SegmentCard(token: String, hit: DictionaryQuery.Hit?) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.medium,
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                contentColor = MaterialTheme.colorScheme.onSurface
+            )
+        ) {
+            Column(Modifier.padding(14.dp)) {
+                Text(
+                    token.trim(),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    hit?.senses?.firstOrNull()?.plain?.take(160) ?: "—",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }
@@ -367,13 +583,13 @@ class MainActivity : ComponentActivity() {
             ),
             elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
         ) {
-            Column(Modifier.padding(24.dp)) {
+            Column(Modifier.padding(16.dp)) {
                 Text(
                     text = stringResource(R.string.status_heading),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onPrimaryContainer
                 )
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
                 AnimatedContent(
                     targetState = if (importing) stringResource(R.string.importing) else status,
                     transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(250)) },

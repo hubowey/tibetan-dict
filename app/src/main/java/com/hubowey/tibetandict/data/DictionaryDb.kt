@@ -16,18 +16,31 @@ class DictionaryDb(private val context: Context) : DictionarySource {
 
     private var db: SQLiteDatabase? = null
 
+    /** Some platform SQLite builds omit FTS5; queries then fall back to LIKE. */
+    private var ftsAvailable = false
+
     /** Open a read-only database from an app-private file path. */
     fun open(dbPath: String): Boolean {
         return try {
             val file = File(dbPath)
             if (!file.exists()) return false
-            db = SQLiteDatabase.openDatabase(
+            val opened = SQLiteDatabase.openDatabase(
                 dbPath, null, SQLiteDatabase.OPEN_READONLY
             )
+            db = opened
+            ftsAvailable = detectFts(opened)
             true
         } catch (e: Exception) {
             false
         }
+    }
+
+    private fun detectFts(database: SQLiteDatabase): Boolean = try {
+        database.rawQuery(
+            "SELECT rowid FROM words_fts WHERE words_fts MATCH 'zzzprobe' LIMIT 1", null
+        ).use { true }
+    } catch (_: Throwable) {
+        false
     }
 
     fun isOpen(): Boolean = db != null && db!!.isOpen
@@ -80,11 +93,17 @@ class DictionaryDb(private val context: Context) : DictionarySource {
     override fun recallBySyllables(syllables: List<String>, limitPerSyllable: Int): Set<String> {
         val out = linkedSetOf<String>()
         for (s in syllables) {
-            val c = db!!.rawQuery(
-                """SELECT w.headword FROM words_fts f
-                   JOIN words w ON w.id=f.rowid WHERE f.syl MATCH ? LIMIT $limitPerSyllable""",
-                arrayOf(escapeFts(s))
-            )
+            val sql: String
+            val args: Array<String>
+            if (ftsAvailable) {
+                sql = """SELECT w.headword FROM words_fts f
+                         JOIN words w ON w.id=f.rowid WHERE f.syl MATCH ? LIMIT $limitPerSyllable"""
+                args = arrayOf(escapeFts(s))
+            } else {
+                sql = "SELECT headword FROM words WHERE syl LIKE ? LIMIT $limitPerSyllable"
+                args = arrayOf("%$s%")
+            }
+            val c = db!!.rawQuery(sql, args)
             c.use { while (it.moveToNext()) out.add(it.getString(0)) }
         }
         return out
@@ -93,28 +112,49 @@ class DictionaryDb(private val context: Context) : DictionarySource {
     /** Prefix recall: full words beginning with the user's partial input. */
     override fun recallByPrefix(word: String, limit: Int): Set<String> {
         val compact = word.replace(TSHEG.toString(), "")
-        val c = db!!.rawQuery(
-            "SELECT headword FROM words_fts WHERE words_fts MATCH ? LIMIT $limit",
-            arrayOf("\"$compact\"*")
-        )
+        val sql: String
+        val args: Array<String>
+        if (ftsAvailable) {
+            sql = "SELECT headword FROM words_fts WHERE words_fts MATCH ? LIMIT $limit"
+            args = arrayOf("\"$compact\"*")
+        } else {
+            sql = "SELECT headword FROM words WHERE compact LIKE ? LIMIT $limit"
+            args = arrayOf("$compact%")
+        }
+        val c = db!!.rawQuery(sql, args)
         return c.use { val s = linkedSetOf<String>(); while (it.moveToNext()) s.add(it.getString(0)); s }
     }
 
     /** Reverse lookup: Chinese meaning -> Tibetan headwords. */
     override fun lookupChinese(text: String, limit: Int): List<Entry> {
-        val c = db!!.rawQuery(
-            """SELECT w.id, w.headword FROM senses_fts f
-               JOIN senses s ON s.id=f.rowid
-               JOIN words w ON w.id=s.word_id
-               WHERE senses_fts MATCH ? LIMIT $limit""",
-            arrayOf(escapeFts(text))
-        )
-        val rows = c.use {
-            val l = mutableListOf<Pair<Long, String>>()
-            while (it.moveToNext()) l.add(it.getLong(0) to it.getString(1))
-            l
+        val rows = linkedMapOf<Long, String>()
+        if (ftsAvailable) {
+            val sql = """SELECT w.id, w.headword FROM senses_fts f
+                        JOIN senses s ON s.id=f.rowid
+                        JOIN words w ON w.id=s.word_id
+                        WHERE senses_fts MATCH ? LIMIT $limit"""
+            // Exact phrase first; a prefix expression then catches partial input
+            // (unicode61 keeps consecutive CJK characters in one token).
+            val expressions = listOf(escapeFts(text), "${escapeFts(text)}*")
+            for (expr in expressions) {
+                if (rows.size >= limit) break
+                val c = try { db!!.rawQuery(sql, arrayOf(expr)) } catch (_: Throwable) { continue }
+                c.use {
+                    while (it.moveToNext() && rows.size < limit) {
+                        rows[it.getLong(0)] = it.getString(1)
+                    }
+                }
+            }
+        } else {
+            val c = db!!.rawQuery(
+                """SELECT w.id, w.headword FROM senses s
+                   JOIN words w ON w.id=s.word_id
+                   WHERE s.plain LIKE ? LIMIT $limit""",
+                arrayOf("%$text%")
+            )
+            c.use { while (it.moveToNext()) rows[it.getLong(0)] = it.getString(1) }
         }
-        return rows.map { Entry(it.second, sensesFor(it.first)) }
+        return rows.map { Entry(it.value, sensesFor(it.key)) }
     }
 
     /** All headwords, used once to build the in-memory segmentation trie. */
