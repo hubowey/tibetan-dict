@@ -1,7 +1,7 @@
-package com.example.tibetandict.data
+package com.hubowey.tibetandict.data
 
 import io.github.eb4j.mdict.MDictDictionary
-import com.example.tibetandict.data.DictionaryDb.Entry
+import com.hubowey.tibetandict.data.DictionaryDb.Entry
 import java.text.Normalizer
 
 /**

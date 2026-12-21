@@ -4,7 +4,7 @@ plugins {
 }
 
 android {
-    namespace 'com.example.tibetandict'
+    namespace 'com.hubowey.tibetandict'
     compileSdk 37
 
     buildFeatures {
@@ -12,7 +12,7 @@ android {
     }
 
     defaultConfig {
-        applicationId 'com.example.tibetandict'
+        applicationId 'com.hubowey.tibetandict'
         // Compose foundation 1.12 (required by Material 3 Expressive 1.5.0)
         // declares minSdk 24. ACTION_PROCESS_TEXT itself only needs 23.
         minSdk 24

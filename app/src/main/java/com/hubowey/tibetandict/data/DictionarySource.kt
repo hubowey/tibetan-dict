@@ -1,4 +1,4 @@
-package com.example.tibetandict.data
+package com.hubowey.tibetandict.data
 
 /**
  * Common query interface implemented by both dictionary backends:

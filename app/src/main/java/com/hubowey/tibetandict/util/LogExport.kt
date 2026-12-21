@@ -1,4 +1,4 @@
-package com.example.tibetandict.util
+package com.hubowey.tibetandict.util
 
 import android.content.Context
 import android.net.Uri

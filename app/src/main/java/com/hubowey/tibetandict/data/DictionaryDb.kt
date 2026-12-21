@@ -1,4 +1,4 @@
-package com.example.tibetandict.data
+package com.hubowey.tibetandict.data
 
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase

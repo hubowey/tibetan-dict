@@ -1,8 +1,8 @@
-package com.example.tibetandict.match
+package com.hubowey.tibetandict.match
 
-import com.example.tibetandict.data.DictionaryDb
-import com.example.tibetandict.data.DictionarySource
-import com.example.tibetandict.data.DictionaryDb.Companion.TSHEG
+import com.hubowey.tibetandict.data.DictionaryDb
+import com.hubowey.tibetandict.data.DictionarySource
+import com.hubowey.tibetandict.data.DictionaryDb.Companion.TSHEG
 import java.text.Normalizer
 
 /**

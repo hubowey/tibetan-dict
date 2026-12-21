@@ -1,4 +1,4 @@
-package com.example.tibetandict.ui.theme
+package com.hubowey.tibetandict.ui.theme
 
 import android.app.Activity
 import android.os.Build

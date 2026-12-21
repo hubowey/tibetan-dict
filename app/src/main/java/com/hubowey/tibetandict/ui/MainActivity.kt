@@ -1,4 +1,4 @@
-package com.example.tibetandict.ui
+package com.hubowey.tibetandict.ui
 
 import android.content.Intent
 import android.net.Uri
@@ -65,10 +65,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.example.tibetandict.R
-import com.example.tibetandict.data.DictionaryManager
-import com.example.tibetandict.ui.theme.TibetanDictTheme
-import com.example.tibetandict.util.LogExport
+import com.hubowey.tibetandict.R
+import com.hubowey.tibetandict.data.DictionaryManager
+import com.hubowey.tibetandict.ui.theme.TibetanDictTheme
+import com.hubowey.tibetandict.util.LogExport
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch

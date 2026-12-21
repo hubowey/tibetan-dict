@@ -1,4 +1,4 @@
-package com.example.tibetandict.ui
+package com.hubowey.tibetandict.ui
 
 import android.content.Intent
 import android.os.Bundle
@@ -38,11 +38,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import com.example.tibetandict.R
-import com.example.tibetandict.data.DictionaryManager
-import com.example.tibetandict.data.DictionaryDb
-import com.example.tibetandict.match.TibetanMatcher
-import com.example.tibetandict.ui.theme.TibetanDictTheme
+import com.hubowey.tibetandict.R
+import com.hubowey.tibetandict.data.DictionaryManager
+import com.hubowey.tibetandict.data.DictionaryDb
+import com.hubowey.tibetandict.match.TibetanMatcher
+import com.hubowey.tibetandict.ui.theme.TibetanDictTheme
 
 /**
  * Entry point for the system text-selection menu and share sheet, rendered
