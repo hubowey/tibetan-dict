@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
+import android.util.Log
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.Executors
@@ -19,6 +20,8 @@ import java.util.concurrent.Executors
  * Android's missing optional classes raise Error, not Exception.
  */
 object DictionaryManager {
+
+    private const val TAG = "DictManager"
 
     private const val MDX_FILE = "dictionary.mdx"
     private const val DB_FILE = "dict.db"
@@ -79,6 +82,7 @@ object DictionaryManager {
                 val loaded = loadBlocking(app, path)
                 mainHandler.post { callback(loaded, null) }
             } catch (t: Throwable) {
+                Log.e(TAG, "ensureLoaded failed for $path", t)
                 mainHandler.post { callback(null, t) }
             }
         }
@@ -102,6 +106,7 @@ object DictionaryManager {
                 val loaded = loadBlocking(app, path)
                 mainHandler.post { callback(loaded, null) }
             } catch (t: Throwable) {
+                Log.e(TAG, "importAsync failed for $uri", t)
                 mainHandler.post { callback(null, t) }
             }
         }

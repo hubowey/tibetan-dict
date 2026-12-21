@@ -27,9 +27,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.security.Security;
 import java.util.zip.Adler32;
 import java.util.zip.DataFormatException;
 import java.util.zip.Inflater;
@@ -38,17 +36,13 @@ import org.anarres.lzo.LzoDecompressor;
 import org.anarres.lzo.LzoLibrary;
 import org.anarres.lzo.lzo_uintp;
 import org.bouncycastle.crypto.CipherParameters;
+import org.bouncycastle.crypto.digests.RIPEMD128Digest;
 import org.bouncycastle.crypto.engines.Salsa20Engine;
 import org.bouncycastle.crypto.params.KeyParameter;
 import org.bouncycastle.crypto.params.ParametersWithIV;
-import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.bouncycastle.util.encoders.Hex;
 
 public final class MDictUtils {
-
-    static {
-        Security.addProvider(new BouncyCastleProvider());
-    }
 
     private MDictUtils() {}
 
@@ -215,10 +209,18 @@ public final class MDictUtils {
     }
 
     public static byte[] decryptKeyIndex(final byte[] buffer, final byte[] salt) throws NoSuchAlgorithmException {
-        MessageDigest messageDigest = MessageDigest.getInstance("RIPEMD128");
-        messageDigest.update(salt);
-        messageDigest.update(Hex.decode("95360000"));
-        byte[] key = messageDigest.digest();
+        // MessageDigest.getInstance("RIPEMD128") depends on a JCA provider. On
+        // Android the system provider has no RIPEMD128, and registering
+        // BouncyCastleProvider at runtime is unreliable on many OEM ROMs, which
+        // made encrypted-index dictionaries fail to import on real devices.
+        // The lightweight digest class performs the same computation with no
+        // provider registration at all.
+        RIPEMD128Digest digest = new RIPEMD128Digest();
+        digest.update(salt, 0, salt.length);
+        byte[] magic = Hex.decode("95360000");
+        digest.update(magic, 0, magic.length);
+        byte[] key = new byte[digest.getDigestSize()];
+        digest.doFinal(key, 0);
         byte[] result = new byte[buffer.length];
         byte prev = 0x36;
         for (int i = 0; i < buffer.length; i++) {

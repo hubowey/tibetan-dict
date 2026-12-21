@@ -255,10 +255,13 @@ class MainActivity : ComponentActivity() {
                     val msg = if (source != null) {
                         context.getString(R.string.import_success, source.displayName)
                     } else {
-                        context.getString(
-                            R.string.import_failed_detail,
-                            error?.message ?: context.getString(R.string.import_failed)
+                        val detail = error?.message ?: context.getString(R.string.import_failed)
+                        android.util.Log.e(
+                            "DictImport",
+                            "Import failed: ${error?.javaClass?.name}: $detail",
+                            error
                         )
+                        context.getString(R.string.import_failed_detail, detail)
                     }
                     snackbarHostState.showSnackbar(msg)
                 }
