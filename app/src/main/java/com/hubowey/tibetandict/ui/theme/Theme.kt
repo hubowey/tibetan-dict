@@ -12,7 +12,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Shapes
@@ -111,7 +110,6 @@ val ExpressiveTypography = Typography(
  * motion scheme's effect fades. All screen transitions share this so the app
  * moves with one consistent, bouncy character instead of fixed tween timings.
  */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 fun expressiveContentTransform(motion: MotionScheme): ContentTransform {
     return (fadeIn(animationSpec = motion.defaultEffectsSpec()) +
         scaleIn(animationSpec = motion.defaultSpatialSpec(), initialScale = 0.94f)) togetherWith
@@ -120,7 +118,6 @@ fun expressiveContentTransform(motion: MotionScheme): ContentTransform {
 }
 
 /** Lightweight version for text/status swaps where scale would be distracting. */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 fun expressiveFade(motion: MotionScheme): ContentTransform {
     return fadeIn(animationSpec = motion.defaultEffectsSpec()) togetherWith
         fadeOut(animationSpec = motion.fastEffectsSpec())
@@ -130,7 +127,6 @@ fun expressiveFade(motion: MotionScheme): ContentTransform {
  * Material 3 Expressive shape morphing: corner radius springs between two
  * soft shapes instead of snapping, driven by the theme's spatial spec.
  */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun expressiveMorphShape(active: Boolean, label: String = "shape-morph"): Shape {
     val radius by animateFloatAsState(
@@ -141,7 +137,6 @@ fun expressiveMorphShape(active: Boolean, label: String = "shape-morph"): Shape 
     return RoundedCornerShape(radius.dp)
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun TibetanDictTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),

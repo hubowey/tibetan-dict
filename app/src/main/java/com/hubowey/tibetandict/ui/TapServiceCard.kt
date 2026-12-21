@@ -11,7 +11,6 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -29,7 +28,6 @@ import com.hubowey.tibetandict.ui.theme.expressiveMorphShape
  * switching the accessibility service on. The rest (bubble, hotzones,
  * result card) lives entirely inside the bound service.
  */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun TapServiceCard(enabled: Boolean, onOpenSettings: () -> Unit) {
     val motion = MaterialTheme.motionScheme

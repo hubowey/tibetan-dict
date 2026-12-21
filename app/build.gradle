@@ -23,11 +23,16 @@ android {
 }
 
 dependencies {
-    implementation platform('androidx.compose:compose-bom:2026.01.00')
-    // Material 3 Expressive stable API (MotionScheme, LoadingIndicator,
-    // ExperimentalMaterial3ExpressiveApi) landed in 1.5.0. The 2026.01 BOM
-    // pins 1.4.0, so override material3 explicitly without bumping compileSdk.
-    implementation 'androidx.compose.material3:material3:1.5.0'
+    // Latest stable BOM (2026.12.00) pins Compose core 1.13.1 together with
+    // Material 3 1.5.0, where the Expressive color, shape, motion and
+    // component APIs graduated to stable. Keeping one BOM avoids the mixed
+    // 1.10.x core / 1.12.0 resolution that an explicit material3 override
+    // used to force.
+    implementation platform('androidx.compose:compose-bom:2026.12.00')
+    // Version comes from the BOM: 1.5.0 is the stable Material 3 Expressive
+    // release (motion scheme, expressive colors/shapes, button groups, wavy
+    // progress, shape-morphing toggle buttons and chips).
+    implementation 'androidx.compose.material3:material3'
     implementation 'androidx.compose.ui:ui'
     implementation 'androidx.compose.ui:ui-tooling-preview'
     implementation 'androidx.activity:activity-compose:1.10.1'

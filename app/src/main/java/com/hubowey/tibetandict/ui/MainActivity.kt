@@ -49,7 +49,6 @@ import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ContainedLoadingIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -114,7 +113,6 @@ import kotlinx.coroutines.withContext
  * Chinese->Tibetan). Import, index loading and queries never run on the main
  * thread. No storage permission is required (SAF).
  */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 class MainActivity : ComponentActivity() {
 
     private var tapConnected by mutableStateOf(false)
@@ -275,7 +273,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+    // LoadingIndicator is one of the few APIs still marked experimental in
+    // Material 3 1.5.0; everything else in this screen is stable.
+    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @Composable
     private fun MainScreen() {
         val context = this@MainActivity
@@ -542,7 +542,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     private fun SearchField(
         text: String,
@@ -609,7 +608,6 @@ class MainActivity : ComponentActivity() {
      * the PROCESS_TEXT entry and the accessibility word picker, so changing
      * them here changes every way of consulting the dictionary.
      */
-    @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
     @Composable
     private fun SegmentationPanel(
         params: TibetanSegmenter.Params,
@@ -963,7 +961,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @Composable
     private fun StatusCard(status: String, importing: Boolean, indexProgress: Int) {
         val motion = MaterialTheme.motionScheme
