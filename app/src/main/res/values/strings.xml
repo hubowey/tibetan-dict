@@ -26,4 +26,7 @@
     <string name="match_failed">查询出错：</string>
     <string name="app_tagline">藏汉词典 · 划词即译</string>
     <string name="status_heading">当前词库</string>
+    <string name="splash_title">བོད་རྒྱ་ཚིག་མཛོད།</string>
+    <string name="splash_subtitle">藏汉词典</string>
+    <string name="splash_tagline">划词即译 · 长句分词 · 相似词猜测</string>
 </resources>

@@ -24,18 +24,15 @@ import io.github.eb4j.mdict.io.MDInputStream;
 import io.github.eb4j.mdict.io.MDictUtils;
 import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.AbstractMap;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.zip.DataFormatException;
 import org.bouncycastle.util.encoders.Hex;
 
@@ -383,21 +380,35 @@ public final class MDictDictionary {
      * @return byte[] password data, or null when error occurred
      */
     private static byte[] loadDictionaryKey(final String mdxFile) {
+        // Pure java.io implementation: java.nio.file.Path/Files are unavailable
+        // on Android below API 26 and throw NoClassDefFoundError at runtime,
+        // which made dictionary import fail on real devices even though it
+        // worked in a desktop JVM.
         String dictName = getBaseName(mdxFile);
-        Path keyFile = Paths.get(dictName + ".key");
-        if (!keyFile.toFile().isFile() || !keyFile.toFile().canRead()) {
+        File keyFile = new File(dictName + ".key");
+        if (!keyFile.isFile() || !keyFile.canRead()) {
             return null;
         }
+        BufferedReader reader = null;
         try {
-            Optional<String> first =
-                    Files.readAllLines(keyFile, StandardCharsets.UTF_8).stream().findFirst();
-            if (first.isPresent()) {
+            reader = new BufferedReader(
+                    new InputStreamReader(new FileInputStream(keyFile), StandardCharsets.UTF_8));
+            String first = reader.readLine();
+            if (first != null && first.length() >= 32) {
                 byte[] keydata = new byte[16];
-                byte[] temp = Hex.decode(first.get().substring(0, 32));
+                byte[] temp = Hex.decode(first.substring(0, 32));
                 System.arraycopy(temp, 0, keydata, 0, 16);
                 return keydata;
             }
-        } catch (IOException ignore) {
+        } catch (IOException | RuntimeException ignore) {
+            // Missing or malformed key file means an unencrypted dictionary.
+        } finally {
+            if (reader != null) {
+                try {
+                    reader.close();
+                } catch (IOException ignore) {
+                }
+            }
         }
         return null;
     }
