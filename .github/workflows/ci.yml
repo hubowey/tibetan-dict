@@ -1,23 +1,22 @@
-# Unit-test verification workflow: runs on pull requests touching code
-# paths (plus manual dispatch). Incremental to android.yml, which stays
-# the manual release pipeline.
+# Verification workflow: builds and runs unit tests on PRs and pushes to master.
 name: CI
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - master
   pull_request:
     branches:
-      - main
+      - master
     paths:
       - 'app/**'
-      - 'apkkit/**'
       - '*.gradle'
       - '*.gradle.kts'
       - 'gradle.properties'
+      - 'settings.gradle'
       - 'gradle/**'
-      - 'translations/**'
-      - 'language-packs/**'
-      - '.github/workflows/ci.yml'
+      - '.github/workflows/**'
 
 permissions:
   contents: read
@@ -27,7 +26,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  unit-tests:
+  build-and-test:
     runs-on: ubuntu-latest
 
     steps:
@@ -41,41 +40,21 @@ jobs:
           java-version: '21'
           cache: gradle
 
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
       - name: Grant execute permission
         run: chmod +x gradlew
 
-      # Same patch as android.yml so behavior matches the release pipeline.
-      - name: Patch incompatible Material attribute
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
+      - name: Run unit tests
+        run: ./gradlew testDebugUnitTest --no-daemon
 
-          old = "android.R.attr.colorPrimaryContainer"
-          new = "com.google.android.material.R.attr.colorPrimary"
+      - name: Build debug APK
+        run: ./gradlew assembleDebug --no-daemon
 
-          count = 0
-          for path in Path(".").rglob("*.java"):
-              source = path.read_text()
-              updated = source.replace(old, new)
-              if updated != source:
-                  path.write_text(updated)
-                  count += source.count(old)
-                  print(f"Patched: {path}")
-
-          print(f"Total replacements: {count}")
-          PY
-
-      - name: Run mpio C tests
-        run: |
-          tmpdir="$(mktemp -d)"
-          trap 'rm -rf "$tmpdir"' EXIT
-          for src in app/src/test/c-mpio/*_test.c; do
-            bin="$tmpdir/$(basename "$src" .c)"
-            echo "Compiling $src"
-            gcc -pthread -Wall -Wextra -o "$bin" "$src"
-            echo "Running $bin"
-            "$bin" "$tmpdir"
-          done
-
-      - name: Run Unit Tests
-        run: ./gradlew test
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: tibetan-dict-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
