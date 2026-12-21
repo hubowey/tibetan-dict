@@ -70,21 +70,21 @@ public final class RecordIndex {
         if (0 > off || off > recordOffsetDecomp[end + 1]) {
             throw new MDException("Wrong search index!!");
         }
-        do {
-            int middle = (start + end) / 2;
-            if (middle == recordOffsetDecomp.length - 1) {
-                return middle;
-            }
+        // Standard binary search: the previous do/while form could assign
+        // start = middle (or end = middle) with start == end forever on a
+        // boundary offset, hanging the lookup thread.
+        while (start <= end) {
+            int middle = (start + end) >>> 1;
             long begin = recordOffsetDecomp[middle];
             long rend = recordOffsetDecomp[middle + 1];
             if (begin <= off && off < rend) {
                 return middle;
             } else if (off < begin) {
-                end = middle;
+                end = middle - 1;
             } else {
-                start = middle;
+                start = middle + 1;
             }
-        } while (start <= end);
-        return -1;
+        }
+        throw new MDException("Offset outside record blocks: " + off);
     }
 }

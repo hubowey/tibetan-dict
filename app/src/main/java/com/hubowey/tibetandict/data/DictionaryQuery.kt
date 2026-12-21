@@ -77,7 +77,7 @@ object DictionaryQuery {
             )
         }
 
-        if (isLongSentence(text)) {
+        if (TibetanSegmenter.isLongSentence(text)) {
             // Syllable DAG + Viterbi instead of greedy character-level matching.
             val segs = try {
                 TibetanSegmenter.segment(text, source, granularity)
@@ -124,8 +124,4 @@ object DictionaryQuery {
 
     private fun isChineseInput(text: String): Boolean =
         text.none { it.code in 0x0F00..0x0FFF } && text.any { it.code in 0x4E00..0x9FFF }
-
-    /** ~6 syllables, or any Tibetan clause terminator. */
-    private fun isLongSentence(text: String): Boolean =
-        text.count { it == '\u0f0b' } >= 5 || text.any { it.code in 0x0F0D..0x0F14 }
 }

@@ -3,6 +3,7 @@ package com.hubowey.tibetandict.tap
 import android.accessibilityservice.AccessibilityService
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.Context
 import android.graphics.PixelFormat
 import android.graphics.Rect
@@ -11,6 +12,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
@@ -46,6 +48,26 @@ class TakeWordAccessibilityService : AccessibilityService() {
         @Volatile
         var isConnected = false
             private set
+
+        /**
+         * The static flag is lost when the app process is killed even though
+         * the system still has the service enabled, so also consult the secure
+         * setting when refreshing the UI.
+         */
+        fun isEnabled(context: Context): Boolean {
+            if (isConnected) return true
+            val name = ComponentName(context, TakeWordAccessibilityService::class.java)
+            val enabled = try {
+                Settings.Secure.getString(
+                    context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+                )
+            } catch (_: Throwable) {
+                null
+            } ?: return false
+            val short = name.flattenToShortString()
+            val full = name.flattenToString()
+            return enabled.split(':').any { it.equals(short, true) || it.equals(full, true) }
+        }
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -55,6 +77,8 @@ class TakeWordAccessibilityService : AccessibilityService() {
     private var bubble: View? = null
     private var overlay: View? = null
     private var resultCard: TapResultCard? = null
+    // Read from the accessibility-event binder thread and written on main.
+    @Volatile
     private var inPickMode = false
     private var pickSince = 0L
     private var querySeq = 0
@@ -225,6 +249,15 @@ class TakeWordAccessibilityService : AccessibilityService() {
             try {
                 collect(child, screen, out)
             } catch (_: Throwable) {
+            } finally {
+                // Nodes fetched with getChild() must be released explicitly
+                // on pre-O devices, otherwise the system node pool drains.
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                    try {
+                        child.recycle()
+                    } catch (_: Throwable) {
+                    }
+                }
             }
         }
     }
@@ -266,7 +299,7 @@ class TakeWordAccessibilityService : AccessibilityService() {
             handler.post {
                 if (!isConnected) return@post
                 if (nodes.isEmpty()) {
-                    showResult(getString(R.string.tap_no_text), getString(R.string.tap_no_text))
+                    showResult("", getString(R.string.tap_no_text))
                     return@post
                 }
                 val view = HotzoneOverlay(
@@ -343,11 +376,15 @@ class TakeWordAccessibilityService : AccessibilityService() {
         if (outcome == null) return getString(R.string.tap_result_empty) + "\n\n" + raw.trim()
         val sb = StringBuilder(raw.trim()).append("\n\n")
         if (outcome.segments.isNotEmpty()) {
-            for ((token, hit) in outcome.segments) {
-                sb.append(token.trim())
-                    .append("  ->  ")
-                    .append(hit?.senses?.firstOrNull()?.plain?.take(160) ?: "—")
-                    .append('\n')
+            for ((index, pair) in outcome.segments.withIndex()) {
+                val (token, hit) = pair
+                val kind = outcome.segmentKinds.getOrElse(index) { "WORD" }
+                val meaning = when {
+                    kind == "PARTICLE" -> getString(R.string.segment_particle)
+                    else -> hit?.senses?.firstOrNull()?.plain?.take(160)
+                        ?: getString(R.string.segment_oov)
+                }
+                sb.append(token.trim()).append("  ->  ").append(meaning).append('\n')
             }
             return sb.toString().trimEnd()
         }

@@ -181,13 +181,22 @@ public final class MDictUtils {
                 } else {
                     inflater.setInput(input);
                 }
-                int size;
+                int size = 0;
                 try {
-                    size = inflater.inflate(output);
+                    // One inflate() call is not guaranteed to fill a large
+                    // output buffer; loop until the expected size is produced.
+                    while (size < output.length) {
+                        int n = inflater.inflate(output, size, output.length - size);
+                        if (n == 0 && (inflater.needsInput() || inflater.finished())) {
+                            break;
+                        }
+                        size += n;
+                    }
                 } catch (DataFormatException e) {
                     throw new MDException("Decompression error.", e);
+                } finally {
+                    inflater.end();
                 }
-                inflater.end();
                 if (size != decompSize) {
                     throw new MDException("Decompression error, wrong size.");
                 }
@@ -274,8 +283,7 @@ public final class MDictUtils {
         if (dictionaryInfo.getRequiredEngineVersion().startsWith("1.")) {
             return false;
         }
-        int encrypt = Integer.parseInt(dictionaryInfo.getEncrypted());
-        return (encrypt & 0x01) > 0;
+        return (encryptedBits(dictionaryInfo) & 0x01) > 0;
     }
 
     public static boolean isIndexEncrypted(final MDictDictionaryInfo dictionaryInfo) {
@@ -283,9 +291,16 @@ public final class MDictUtils {
             return true;
         } else if ("No".equals(dictionaryInfo.getEncrypted())) {
             return false;
-        } else {
-            int encrypt = Integer.parseInt(dictionaryInfo.getEncrypted());
-            return (encrypt & 0x02) > 0;
+        }
+        return (encryptedBits(dictionaryInfo) & 0x02) > 0;
+    }
+
+    /** Non-numeric Encrypted values must not abort the whole import. */
+    private static int encryptedBits(final MDictDictionaryInfo dictionaryInfo) {
+        try {
+            return Integer.parseInt(dictionaryInfo.getEncrypted());
+        } catch (NumberFormatException e) {
+            return 0;
         }
     }
 }

@@ -37,6 +37,11 @@ import java.util.zip.DataFormatException;
 import org.bouncycastle.util.encoders.Hex;
 
 /**
+ * All methods that touch mdInputStream or textCache are synchronized. The
+ * dictionary is a process-wide singleton shared by the search box, the
+ * text-selection entry point and the overlay service, while RandomAccessFile
+ * seek+read and the LRU cache are not thread-safe.
+ *
  * @author Hiroshi Miura
  */
 public final class MDictDictionary {
@@ -79,10 +84,20 @@ public final class MDictDictionary {
         mdxVersion = info.getRequiredEngineVersion();
         title = info.getTitle();
         String encodingName = info.getEncoding();
+        if (encodingName == null || encodingName.isEmpty()) {
+            encodingName = "UTF-8";
+        }
         if (encodingName.equalsIgnoreCase("UTF-16")) {
             encodingName = "UTF-16LE";
         }
-        encoding = Charset.forName(encodingName);
+        Charset resolved;
+        try {
+            resolved = Charset.forName(encodingName);
+        } catch (IllegalArgumentException e) {
+            // Unknown Encoding attribute: fall back to the parser's own default.
+            resolved = StandardCharsets.UTF_8;
+        }
+        encoding = resolved;
         creationDate = info.getCreationDate();
         format = info.getFormat();
         description = info.getDescription();
@@ -144,6 +159,18 @@ public final class MDictDictionary {
     }
 
     /**
+     * Release the underlying random-access file and the article cache.
+     * All read paths are synchronized, so closing cannot race with a lookup.
+     */
+    public synchronized void close() {
+        textCache.clear();
+        try {
+            mdInputStream.close();
+        } catch (IOException ignored) {
+        }
+    }
+
+    /**
      * read articles from dictionary with predictive(prefix) search.
      * <p>
      *     It read articles with prefix search.
@@ -154,7 +181,7 @@ public final class MDictDictionary {
      * @return List of entries of word to article map.
      * @throws MDException when dictionary corrupted or unknown error.
      */
-    public List<Map.Entry<String, String>> readArticlesPredictive(final String word) throws MDException {
+    public synchronized List<Map.Entry<String, String>> readArticlesPredictive(final String word) throws MDException {
         if (!mdx) {
             throw new MDException("Can not retrieve text data from MDD file.");
         }
@@ -174,7 +201,7 @@ public final class MDictDictionary {
      * @return list of entries of word to article map.
      * @throws MDException if dictionary corrupted.
      */
-    public List<Map.Entry<String, String>> readArticles(final String word) throws MDException {
+    public synchronized List<Map.Entry<String, String>> readArticles(final String word) throws MDException {
         if (!mdx) {
             throw new MDException("Can not retrieve text data from MDD file.");
         }
@@ -185,7 +212,7 @@ public final class MDictDictionary {
         return result;
     }
 
-    public byte[] readData(final String path) throws MDException {
+    public synchronized byte[] readData(final String path) throws MDException {
         for (Map.Entry<String, Object> entry : getEntries(path)) {
             if (entry.getKey().equals(path)) {
                 Object value = entry.getValue();
@@ -205,7 +232,7 @@ public final class MDictDictionary {
         return dictionaryData.lookUpPredictive(word);
     }
 
-    public byte[] getData(final Long offset) throws MDException {
+    public synchronized byte[] getData(final Long offset) throws MDException {
         int index = recordIndex.searchOffsetIndex(offset);
         int pos = (int) (offset - recordIndex.getRecordOffsetDecomp(index));
         try {
@@ -231,7 +258,7 @@ public final class MDictDictionary {
         }
     }
 
-    public String getText(final Long offset) throws MDException {
+    public synchronized String getText(final Long offset) throws MDException {
         if (!mdx) {
             throw new MDException("Can not retrieve text data from MDD file.");
         }
@@ -250,8 +277,8 @@ public final class MDictDictionary {
             if (moved != skipSize) {
                 throw new MDException("Decompressed data seems incorrect.");
             }
-            try (BufferedReader bufferedReader =
-                    new BufferedReader(new InputStreamReader(decompressedStream, encoding), (int) decompSize)) {
+            try (BufferedReader bufferedReader = new BufferedReader(
+                    new InputStreamReader(decompressedStream, encoding), 8192)) {
                 return readLine(bufferedReader);
             }
         } catch (DataFormatException | IOException e) {
@@ -331,8 +358,18 @@ public final class MDictDictionary {
             info = parser.parseHeader();
             index = parser.parseIndex(keyword);
             record = parser.parseRecordBlock();
-        } catch (IOException | DataFormatException e) {
+        } catch (IOException | DataFormatException | RuntimeException e) {
+            try {
+                mdxInputStream.close();
+            } catch (IOException ignored) {
+            }
             throw new MDException("Dictionary data read error", e);
+        } catch (MDException e) {
+            try {
+                mdxInputStream.close();
+            } catch (IOException ignored) {
+            }
+            throw e;
         }
         return new MDictDictionary(info, index, record, mdxInputStream, true);
     }
@@ -368,8 +405,18 @@ public final class MDictDictionary {
             info.setEncoding("UTF-16LE");
             index = parser.parseIndex(keyword);
             record = parser.parseRecordBlock();
-        } catch (DataFormatException e) {
+        } catch (DataFormatException | RuntimeException e) {
+            try {
+                mddInputStream.close();
+            } catch (IOException ignored) {
+            }
             throw new MDException("Dictionary data read error", e);
+        } catch (MDException e) {
+            try {
+                mddInputStream.close();
+            } catch (IOException ignored) {
+            }
+            throw e;
         }
         return new MDictDictionary(info, index, record, mddInputStream, false);
     }

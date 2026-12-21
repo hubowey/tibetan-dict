@@ -240,9 +240,10 @@ object ChineseIndex {
         return@synchronized try {
             val db = SQLiteDatabase.openDatabase(p, null, SQLiteDatabase.OPEN_READONLY)
             val fts = try {
-                db.rawQuery(
-                    "SELECT rowid FROM zh_fts WHERE zh_fts MATCH 'zzzprobe' LIMIT 1", null
-                ).use { true }
+                // An unpopulated external-content table would make every
+                // FTS5 tier return nothing; fall back to LIKE in that case.
+                db.rawQuery("SELECT count(*) FROM zh_fts", null)
+                    .use { it.moveToFirst() && it.getLong(0) > 0 }
             } catch (_: Throwable) {
                 false
             }

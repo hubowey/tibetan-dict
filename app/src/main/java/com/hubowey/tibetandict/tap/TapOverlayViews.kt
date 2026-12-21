@@ -213,16 +213,21 @@ class TapResultCard(
                 )
             )
         }
+        val metrics = resources.displayMetrics
+        val scrollHeight = minOf((300 * density).toInt(), (metrics.heightPixels * 0.55f).toInt())
         card.addView(scroll, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, (300 * density).toInt()
+            LinearLayout.LayoutParams.MATCH_PARENT, scrollHeight
         ))
         card.addView(spacerView(context, (14 * density).toInt()))
         card.addView(actionButton(context.getString(android.R.string.copy)) { onCopy(latestBody) })
 
-        val lp = FrameLayout.LayoutParams(
-            (340 * density).toInt(), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER
-        )
+        // Keep the card inside narrow screens instead of clipping a fixed
+        // 340dp width on small phones and in split-screen windows.
         val margin = (24 * density).toInt()
+        val cardWidth = minOf((340 * density).toInt(), metrics.widthPixels - margin * 2)
+        val lp = FrameLayout.LayoutParams(
+            cardWidth, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER
+        )
         lp.setMargins(margin, margin, margin, margin)
         addView(card, lp)
     }

@@ -149,7 +149,12 @@ class MdxDictionary(private val path: String) : DictionarySource {
     override fun allHeadwords(): List<String> = allHeadwordsCached()
 
     override fun close() {
-        // mdict4j keeps no long-lived handles that require explicit release.
+        // The backend holds a RandomAccessFile on the imported .mdx; release it
+        // before a new dictionary replaces the file on disk.
+        try {
+            dict.close()
+        } catch (_: Throwable) {
+        }
         compactToHeadword = null
         headwordCache = null
     }

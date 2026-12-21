@@ -32,6 +32,15 @@ object TibetanSegmenter {
     private const val PARTICLE_GAIN = 0.9
 
     /**
+     * Single threshold for the long-sentence branch, shared by the in-app
+     * search box and the PROCESS_TEXT entry point so the same text is never
+     * segmented in one place and fuzzy-matched in the other.
+     * Roughly six syllables, or any Tibetan clause terminator.
+     */
+    fun isLongSentence(text: String): Boolean =
+        text.count { it == TSHEG } >= 5 || text.any { it.code in 0x0F0D..0x0F14 }
+
+    /**
      * Frequent bound formatives that never appear as standalone headwords
      * in the shipped dictionary. Keeping them as known tokens prevents the
      * Viterbi path from tearing them into unknown syllables.

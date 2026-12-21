@@ -24,7 +24,12 @@ object LogcatCapture {
     private const val LEVEL_LETTERS = "VDIWEFS"
     private val LOG_REGEX = Regex("(.{14}) (.{5,}?) (.{1,5}) (.{1,5}) (.) (.+?): (.+)")
     private val MULTI_USER_UID_REGEX = Regex("u(.+?).*a(.+)")
-    private val TIME_OUT = SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US)
+    // SimpleDateFormat is not thread-safe; exports can run from several
+    // callers at once, so keep one formatter per thread.
+    private val TIME_OUT = object : ThreadLocal<SimpleDateFormat>() {
+        override fun initialValue(): SimpleDateFormat =
+            SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US)
+    }
 
     private const val USER_UID_MULTIPLIER = 100_000
     private const val APP_UID_OFFSET = 10_000
@@ -84,16 +89,24 @@ object LogcatCapture {
         val tag = m.groupValues[6].trim()
         val msg = m.groupValues[7]
         val pkg = resolvePackageName(uid, context) ?: uid
-        return "${TIME_OUT.format(Date(timeMs))} $level/$tag($pid:$tid) [$pkg]: $msg"
+        return "${TIME_OUT.get()!!.format(Date(timeMs))} $level/$tag($pid:$tid) [$pkg]: $msg"
     }
 
-    /** `1698777600.123` epoch seconds to millis. */
+    /** `1698777600.123` (or 6-digit microsecond fraction) to millis. */
     private fun parseTime(value: String): Long {
         val s = value.trim()
         val dot = s.indexOf('.')
         if (dot < 0) return s.toLongOrNull()?.times(1000) ?: 0L
         val seconds = s.substring(0, dot).toLongOrNull() ?: 0L
-        val millis = if (dot + 1 < s.length) s.substring(dot + 1).toLongOrNull() ?: 0L else 0L
+        val frac = if (dot + 1 < s.length) s.substring(dot + 1) else ""
+        // logcat -v epoch may print milliseconds or microseconds. Keeping the
+        // first three digits yields millis in both cases instead of treating a
+        // 6-digit fraction as 1000x too large.
+        val millis = when {
+            frac.isEmpty() -> 0L
+            frac.length >= 3 -> frac.substring(0, 3).toLongOrNull() ?: 0L
+            else -> (frac + "0".repeat(3 - frac.length)).toLongOrNull() ?: 0L
+        }
         return seconds * 1000 + millis
     }
 

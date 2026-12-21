@@ -203,15 +203,24 @@ object DictionaryManager {
             lastImportStats = null
         }
 
-        // Atomic-ish replacement: remove the old target, then rename the temp file.
-        if (target.exists() && !target.delete()) {
+        // Reversible replacement: move the old file aside first, promote the
+        // temp file, then drop the backup. A failed rename restores the old
+        // dictionary instead of leaving the app with no dictionary at all.
+        val backup = File(context.filesDir, "${target.name}.bak")
+        if (backup.exists() && !backup.delete()) {
             tmp.delete()
-            throw IOException("Cannot replace the existing dictionary")
+            throw IOException("Cannot clear the dictionary backup")
+        }
+        if (target.exists() && !target.renameTo(backup)) {
+            tmp.delete()
+            throw IOException("Cannot move the existing dictionary aside")
         }
         if (!tmp.renameTo(target)) {
+            backup.renameTo(target)
             tmp.delete()
             throw IOException("Cannot store the imported dictionary")
         }
+        backup.delete()
 
         // Only one format is active at a time; the freshest import wins.
         val other = File(context.filesDir, if (target.name == MDX_FILE) DB_FILE else MDX_FILE)

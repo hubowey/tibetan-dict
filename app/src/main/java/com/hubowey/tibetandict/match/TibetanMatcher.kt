@@ -18,10 +18,12 @@ class TibetanMatcher(private val db: DictionarySource) {
         val guessHeadword: String? = null
     )
 
-    // Common Tibetan case particles stripped to reach a dictionary stem.
-    private val particles = listOf(
-        "གྱི་", "ཀྱི་", "འི་", "ཡི་", "ལ་", "ནས་", "དུ་", "ཏུ་",
-        "པའི་", "བའི་", "པ་", "བ་", "འོ་", "ང་"
+    // Common Tibetan case particles, stored without a trailing tsheg. The
+    // input is normalized (trailing tsheg removed) before stemming, so the
+    // old tsheg-suffixed forms could never match.
+    private val particles = setOf(
+        "གྱི", "ཀྱི", "འི", "ཡི", "ལ", "ནས", "དུ", "ཏུ",
+        "པའི", "བའི", "པ", "བ", "འོ", "ང"
     )
 
     /** NFC-normalize and trim Tibetan punctuation. */
@@ -33,12 +35,11 @@ class TibetanMatcher(private val db: DictionarySource) {
     fun syllables(word: String): List<String> =
         word.split(TSHEG).filter { it.isNotEmpty() }
 
-    /** Strip a trailing case particle to obtain a lookup stem. */
+    /** Strip a trailing case particle syllable to obtain a lookup stem. */
     fun stem(word: String): String {
-        for (p in particles) if (word.endsWith(p) && word.length > p.length) {
-            return word.removeSuffix(p)
-        }
-        return word
+        val parts = word.split(TSHEG).filter { it.isNotEmpty() }
+        if (parts.size < 2 || !particles.contains(parts.last())) return word
+        return parts.dropLast(1).joinToString(TSHEG.toString())
     }
 
     /** Levenshtein distance over syllable tokens. */

@@ -15,7 +15,11 @@ import java.util.Locale
  */
 object LogExport {
 
-    private val FILE_TIME = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US)
+    // Local formatter per export: SimpleDateFormat is not thread-safe, and
+    // millisecond precision avoids overwriting a file from a second later-less
+    // export in the same second.
+    private fun timestamp(): String =
+        SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.US).format(Date())
 
     /**
      * Dump the current logcat buffer and save it. Synchronous — call off the
@@ -30,7 +34,7 @@ object LogExport {
             append("Lines below are this app's own logcat output (OWN_APP mode).\n\n")
         }
         val dir = File(context.cacheDir, "logs").apply { mkdirs() }
-        val file = File(dir, "log-${FILE_TIME.format(Date())}.txt")
+        val file = File(dir, "log-${timestamp()}.txt")
         file.writeText(header + body, Charsets.UTF_8)
         return try {
             FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)

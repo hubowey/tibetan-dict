@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -42,6 +43,7 @@ import com.hubowey.tibetandict.R
 import com.hubowey.tibetandict.data.DictionaryManager
 import com.hubowey.tibetandict.data.DictionaryDb
 import com.hubowey.tibetandict.match.TibetanMatcher
+import com.hubowey.tibetandict.match.TibetanSegmenter
 import com.hubowey.tibetandict.ui.theme.TibetanDictTheme
 
 /**
@@ -109,7 +111,7 @@ class ProcessTextActivity : ComponentActivity() {
 
     private fun render(matcher: TibetanMatcher, text: String): UiState {
         val trimmed = text.trim()
-        val isLong = trimmed.count { it == '\u0f0b' } >= 4 || trimmed.contains('།')
+        val isLong = TibetanSegmenter.isLongSentence(trimmed)
         if (isLong) {
             val pairs = matcher.matchSentence(trimmed)
             val sb = StringBuilder()
@@ -241,7 +243,11 @@ class ProcessTextActivity : ComponentActivity() {
                         loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
                     }
                 },
-                modifier = Modifier.fillMaxWidth()
+                // WebView measures to zero under an unconstrained wrap_content
+                // inside a scrolling Column; give it a guaranteed minimum.
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 220.dp)
             )
         }
     }

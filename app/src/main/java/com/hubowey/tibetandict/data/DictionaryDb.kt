@@ -36,9 +36,11 @@ class DictionaryDb(private val context: Context) : DictionarySource {
     }
 
     private fun detectFts(database: SQLiteDatabase): Boolean = try {
-        database.rawQuery(
-            "SELECT rowid FROM words_fts WHERE words_fts MATCH 'zzzprobe' LIMIT 1", null
-        ).use { true }
+        // A table that exists but was never populated is not usable; check the
+        // index size so queries take the LIKE fallback instead of returning
+        // empty results silently.
+        database.rawQuery("SELECT count(*) FROM words_fts", null)
+            .use { it.moveToFirst() && it.getLong(0) > 0 }
     } catch (_: Throwable) {
         false
     }
@@ -62,7 +64,7 @@ class DictionaryDb(private val context: Context) : DictionarySource {
             "SELECT html, plain FROM senses WHERE word_id=?", arrayOf(wordId.toString())
         )
         c.use {
-            while (it.moveToNext()) out.add(Sense(it.getString(0), it.getString(1)))
+            while (it.moveToNext()) out.add(Sense(it.getString(0) ?: "", it.getString(1) ?: ""))
         }
         return out
     }
@@ -85,7 +87,7 @@ class DictionaryDb(private val context: Context) : DictionarySource {
         val id = c.use { if (it.moveToFirst()) it.getLong(0) else null } ?: return null
         val hw = db!!.rawQuery(
             "SELECT headword FROM words WHERE id=?", arrayOf(id.toString())
-        ).use { if (it.moveToFirst()) it.getString(0) else word }
+        ).use { if (it.moveToFirst()) (it.getString(0) ?: word) else word }
         return Entry(hw, sensesFor(id))
     }
 
@@ -104,7 +106,7 @@ class DictionaryDb(private val context: Context) : DictionarySource {
                 args = arrayOf("%$s%")
             }
             val c = db!!.rawQuery(sql, args)
-            c.use { while (it.moveToNext()) out.add(it.getString(0)) }
+            c.use { while (it.moveToNext()) it.getString(0)?.let(out::add) }
         }
         return out
     }
@@ -116,13 +118,19 @@ class DictionaryDb(private val context: Context) : DictionarySource {
         val args: Array<String>
         if (ftsAvailable) {
             sql = "SELECT headword FROM words_fts WHERE words_fts MATCH ? LIMIT $limit"
-            args = arrayOf("\"$compact\"*")
+            // Quote the phrase so a stray double quote in the input cannot
+            // break the FTS5 expression and silently kill candidate recall.
+            args = arrayOf("${escapeFts(compact)}*")
         } else {
             sql = "SELECT headword FROM words WHERE compact LIKE ? LIMIT $limit"
             args = arrayOf("$compact%")
         }
         val c = db!!.rawQuery(sql, args)
-        return c.use { val s = linkedSetOf<String>(); while (it.moveToNext()) s.add(it.getString(0)); s }
+        return c.use {
+            val s = linkedSetOf<String>()
+            while (it.moveToNext()) it.getString(0)?.let(s::add)
+            s
+        }
     }
 
     /** Reverse lookup: Chinese meaning -> Tibetan headwords. */
@@ -141,7 +149,7 @@ class DictionaryDb(private val context: Context) : DictionarySource {
                 val c = try { db!!.rawQuery(sql, arrayOf(expr)) } catch (_: Throwable) { continue }
                 c.use {
                     while (it.moveToNext() && rows.size < limit) {
-                        rows[it.getLong(0)] = it.getString(1)
+                        rows[it.getLong(0)] = it.getString(1) ?: ""
                     }
                 }
             }
@@ -152,7 +160,7 @@ class DictionaryDb(private val context: Context) : DictionarySource {
                    WHERE s.plain LIKE ? LIMIT $limit""",
                 arrayOf("%$text%")
             )
-            c.use { while (it.moveToNext()) rows[it.getLong(0)] = it.getString(1) }
+            c.use { while (it.moveToNext()) rows[it.getLong(0)] = it.getString(1) ?: "" }
         }
         return rows.map { Entry(it.value, sensesFor(it.key)) }
     }
@@ -160,7 +168,11 @@ class DictionaryDb(private val context: Context) : DictionarySource {
     /** All headwords, used once to build the in-memory segmentation trie. */
     override fun allHeadwords(): List<String> {
         val c = db!!.rawQuery("SELECT headword FROM words", null)
-        return c.use { val l = mutableListOf<String>(); while (it.moveToNext()) l.add(it.getString(0)); l }
+        return c.use {
+            val l = mutableListOf<String>()
+            while (it.moveToNext()) it.getString(0)?.let(l::add)
+            l
+        }
     }
 
     /**
@@ -174,7 +186,7 @@ class DictionaryDb(private val context: Context) : DictionarySource {
         c.use {
             val hw = it.getColumnIndex("headword")
             val pl = it.getColumnIndex("plain")
-            while (it.moveToNext()) block(it.getString(hw), it.getString(pl))
+            while (it.moveToNext()) block(it.getString(hw) ?: "", it.getString(pl) ?: "")
         }
     }
 

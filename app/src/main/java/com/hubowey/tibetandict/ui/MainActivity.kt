@@ -111,7 +111,7 @@ class MainActivity : ComponentActivity() {
     /** Refresh the switch state after returning from system settings. */
     override fun onResume() {
         super.onResume()
-        tapConnected = TakeWordAccessibilityService.isConnected
+        tapConnected = TakeWordAccessibilityService.isEnabled(this)
     }
 
     @Composable
@@ -143,6 +143,21 @@ class MainActivity : ComponentActivity() {
         val subtitle = stringResource(R.string.splash_subtitle)
         val tagline = stringResource(R.string.splash_tagline)
 
+        // Reveal one whole syllable at a time: stepping through UTF-16 code
+        // units would split Tibetan combining marks into broken glyphs.
+        val steps = remember(title) {
+            val out = mutableListOf<String>()
+            val sb = StringBuilder()
+            for (c in title) {
+                sb.append(c)
+                if (c == '\u0f0b' || c == '\u0f0d') {
+                    out.add(sb.toString())
+                    sb.setLength(0)
+                }
+            }
+            if (sb.isNotEmpty()) out.add(sb.toString())
+            out
+        }
         var typedCount by remember { mutableIntStateOf(0) }
         var entered by remember { mutableStateOf(false) }
 
@@ -169,8 +184,8 @@ class MainActivity : ComponentActivity() {
 
         LaunchedEffect(Unit) {
             entered = true
-            for (i in 1..title.length) {
-                delay(90L)
+            for (i in 1..steps.size) {
+                delay(140L)
                 typedCount = i
             }
             delay(900L)
@@ -192,7 +207,7 @@ class MainActivity : ComponentActivity() {
                 }
             ) {
                 Text(
-                    text = title.take(typedCount),
+                    text = steps.take(typedCount).joinToString(""),
                     style = MaterialTheme.typography.displayMedium,
                     color = MaterialTheme.colorScheme.primary,
                     textAlign = TextAlign.Center
@@ -274,9 +289,14 @@ class MainActivity : ComponentActivity() {
                         putExtra(Intent.EXTRA_STREAM, uri)
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
-                    context.startActivity(
-                        Intent.createChooser(send, context.getString(R.string.export_logs_done))
-                    )
+                    // The grant must also be on the chooser: some targets only
+                    // receive the URI permission from the intent they are given.
+                    val chooser = Intent.createChooser(
+                        send, context.getString(R.string.export_logs_done)
+                    ).apply {
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    context.startActivity(chooser)
                 }
             }
         }
