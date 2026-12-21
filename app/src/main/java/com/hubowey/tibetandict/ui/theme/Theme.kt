@@ -2,6 +2,13 @@ package com.hubowey.tibetandict.ui.theme
 
 import android.app.Activity
 import android.os.Build
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
@@ -16,7 +23,9 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
@@ -96,6 +105,41 @@ val ExpressiveTypography = Typography(
     bodyMedium = TextStyle(fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Normal),
     labelLarge = TextStyle(fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold)
 )
+
+/**
+ * Expressive screen/content swap: a spring-driven spatial scale paired with the
+ * motion scheme's effect fades. All screen transitions share this so the app
+ * moves with one consistent, bouncy character instead of fixed tween timings.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+fun expressiveContentTransform(motion: MotionScheme): ContentTransform {
+    return (fadeIn(animationSpec = motion.defaultEffectsSpec()) +
+        scaleIn(animationSpec = motion.defaultSpatialSpec(), initialScale = 0.94f)) togetherWith
+        (fadeOut(animationSpec = motion.fastEffectsSpec()) +
+            scaleOut(animationSpec = motion.fastSpatialSpec(), targetScale = 1.04f))
+}
+
+/** Lightweight version for text/status swaps where scale would be distracting. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+fun expressiveFade(motion: MotionScheme): ContentTransform {
+    return fadeIn(animationSpec = motion.defaultEffectsSpec()) togetherWith
+        fadeOut(animationSpec = motion.fastEffectsSpec())
+}
+
+/**
+ * Material 3 Expressive shape morphing: corner radius springs between two
+ * soft shapes instead of snapping, driven by the theme's spatial spec.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun expressiveMorphShape(active: Boolean, label: String = "shape-morph"): Shape {
+    val radius by animateFloatAsState(
+        targetValue = if (active) 30f else 14f,
+        animationSpec = MaterialTheme.motionScheme.slowSpatialSpec(),
+        label = label
+    )
+    return RoundedCornerShape(radius.dp)
+}
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable

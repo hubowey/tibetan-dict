@@ -9,18 +9,23 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,25 +43,31 @@ import androidx.compose.material.icons.filled.ImportContacts
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ButtonGroup
+import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -75,6 +86,8 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.hubowey.tibetandict.R
 import com.hubowey.tibetandict.data.DictionaryManager
@@ -83,6 +96,9 @@ import com.hubowey.tibetandict.match.SegmentationSettings
 import com.hubowey.tibetandict.match.TibetanSegmenter
 import com.hubowey.tibetandict.tap.TakeWordAccessibilityService
 import com.hubowey.tibetandict.ui.theme.TibetanDictTheme
+import com.hubowey.tibetandict.ui.theme.expressiveContentTransform
+import com.hubowey.tibetandict.ui.theme.expressiveFade
+import com.hubowey.tibetandict.ui.theme.expressiveMorphShape
 import com.hubowey.tibetandict.util.LogExport
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -121,12 +137,11 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun Root() {
+        val motion = MaterialTheme.motionScheme
         var showSplash by remember { mutableStateOf(true) }
         AnimatedContent(
             targetState = showSplash,
-            transitionSpec = {
-                fadeIn(animationSpec = tween(400)) togetherWith fadeOut(animationSpec = tween(400))
-            },
+            transitionSpec = { expressiveContentTransform(motion) },
             label = "splash-transition"
         ) { splash ->
             if (splash) {
@@ -168,22 +183,35 @@ class MainActivity : ComponentActivity() {
 
         val enterScale by animateFloatAsState(
             targetValue = if (entered) 1f else 0.86f,
-            animationSpec = spring(
-                dampingRatio = Spring.DampingRatioMediumBouncy,
-                stiffness = Spring.StiffnessLow
-            ),
+            animationSpec = MaterialTheme.motionScheme.slowSpatialSpec(),
             label = "splash-scale"
         )
         val enterAlpha by animateFloatAsState(
             targetValue = if (entered) 1f else 0f,
-            animationSpec = tween(500),
+            animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
             label = "splash-alpha"
         )
+
+        // Each revealed syllable lands with a small spring overshoot, so the
+        // typewriter reads as keypresses rather than a static string growing.
+        val typedScale = remember { Animatable(1f) }
+        LaunchedEffect(typedCount) {
+            if (typedCount > 0) {
+                typedScale.snapTo(1.12f)
+                typedScale.animateTo(
+                    1f,
+                    spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMedium
+                    )
+                )
+            }
+        }
 
         val caretAlpha by rememberInfiniteTransition(label = "caret").animateFloat(
             initialValue = 1f,
             targetValue = 0f,
-            animationSpec = infiniteRepeatable(tween(480), RepeatMode.Reverse),
+            animationSpec = infiniteRepeatable(tween(420), RepeatMode.Reverse),
             label = "caret-alpha"
         )
 
@@ -206,8 +234,8 @@ class MainActivity : ComponentActivity() {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.graphicsLayer {
-                    scaleX = enterScale
-                    scaleY = enterScale
+                    scaleX = enterScale * typedScale.value
+                    scaleY = enterScale * typedScale.value
                     alpha = enterAlpha
                 }
             ) {
@@ -247,10 +275,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    @OptIn(ExperimentalMaterial3Api::class)
+    @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
     @Composable
     private fun MainScreen() {
         val context = this@MainActivity
+        val motion = MaterialTheme.motionScheme
         val snackbarHostState = remember { SnackbarHostState() }
         val scope = rememberCoroutineScope()
 
@@ -404,9 +433,7 @@ class MainActivity : ComponentActivity() {
                     ) {
                         AnimatedContent(
                             targetState = importing,
-                            transitionSpec = {
-                                fadeIn(animationSpec = tween(300)) togetherWith fadeOut(animationSpec = tween(300))
-                            },
+                            transitionSpec = { expressiveFade(motion) },
                             label = "import-button",
                             modifier = Modifier.weight(1f)
                         ) { busy ->
@@ -414,6 +441,7 @@ class MainActivity : ComponentActivity() {
                                 Button(
                                     onClick = {},
                                     enabled = false,
+                                    shapes = ButtonDefaults.shapes(),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(56.dp)
@@ -423,6 +451,7 @@ class MainActivity : ComponentActivity() {
                             } else {
                                 FilledTonalButton(
                                     onClick = { importLauncher.launch(arrayOf("*/*")) },
+                                    shapes = ButtonDefaults.shapes(),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(56.dp)
@@ -436,6 +465,7 @@ class MainActivity : ComponentActivity() {
                         OutlinedButton(
                             onClick = exportLogs,
                             enabled = !exporting && !importing,
+                            shapes = ButtonDefaults.shapes(),
                             modifier = Modifier
                                 .weight(1f)
                                 .height(56.dp)
@@ -454,7 +484,23 @@ class MainActivity : ComponentActivity() {
                         onToggleSettings = { showSettings = !showSettings }
                     )
 
-                    if (showSettings) {
+                    AnimatedVisibility(
+                        visible = showSettings,
+                        enter = expandVertically(
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                stiffness = Spring.StiffnessMedium,
+                                visibilityThreshold = IntSize.VisibilityThreshold
+                            )
+                        ) + fadeIn(animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec()),
+                        exit = shrinkVertically(
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMedium,
+                                visibilityThreshold = IntSize.VisibilityThreshold
+                            )
+                        ) + fadeOut(animationSpec = MaterialTheme.motionScheme.fastEffectsSpec())
+                    ) {
                         SegmentationPanel(
                             params = params,
                             cursorMode = cursorMode,
@@ -505,6 +551,7 @@ class MainActivity : ComponentActivity() {
         settingsOpen: Boolean,
         onToggleSettings: () -> Unit
     ) {
+        val motion = MaterialTheme.motionScheme
         OutlinedTextField(
             value = text,
             onValueChange = onText,
@@ -528,13 +575,19 @@ class MainActivity : ComponentActivity() {
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (direction != DictionaryQuery.Direction.NONE) {
-                val label = if (direction == DictionaryQuery.Direction.CHINESE) {
-                    stringResource(R.string.search_direction_chinese)
-                } else {
-                    stringResource(R.string.search_direction_tibetan)
+            AnimatedContent(
+                targetState = direction,
+                transitionSpec = { expressiveFade(motion) },
+                label = "direction-chip"
+            ) { current ->
+                if (current != DictionaryQuery.Direction.NONE) {
+                    val label = if (current == DictionaryQuery.Direction.CHINESE) {
+                        stringResource(R.string.search_direction_chinese)
+                    } else {
+                        stringResource(R.string.search_direction_tibetan)
+                    }
+                    AssistChip(onClick = {}, label = { Text(label) })
                 }
-                AssistChip(onClick = {}, label = { Text(label) })
             }
             AssistChip(
                 onClick = onToggleSettings,
@@ -556,7 +609,7 @@ class MainActivity : ComponentActivity() {
      * the PROCESS_TEXT entry and the accessibility word picker, so changing
      * them here changes every way of consulting the dictionary.
      */
-    @OptIn(ExperimentalMaterial3Api::class)
+    @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
     @Composable
     private fun SegmentationPanel(
         params: TibetanSegmenter.Params,
@@ -579,23 +632,46 @@ class MainActivity : ComponentActivity() {
                     color = MaterialTheme.colorScheme.primary
                 )
                 Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TibetanSegmenter.Granularity.entries.forEach { mode ->
-                        FilterChip(
-                            selected = params.granularity == mode,
-                            onClick = { onParams(params.copy(granularity = mode)) },
-                            label = {
-                                Text(
-                                    when (mode) {
-                                        TibetanSegmenter.Granularity.COARSE ->
-                                            stringResource(R.string.granularity_coarse)
-                                        TibetanSegmenter.Granularity.PRECISE ->
-                                            stringResource(R.string.granularity_precise)
-                                        TibetanSegmenter.Granularity.FINE ->
-                                            stringResource(R.string.granularity_fine)
-                                    }
-                                )
-                            }
+                // Connected button group: checked and pressed states morph into
+                // different shapes and the pressed item springs wider, the
+                // signature interaction of Material 3 Expressive.
+                val modes = TibetanSegmenter.Granularity.entries
+                val interactions = modes.map { remember { MutableInteractionSource() } }
+                ButtonGroup(
+                    overflowIndicator = { },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    modes.forEachIndexed { index, mode ->
+                        val interaction = interactions[index]
+                        customItem(
+                            {
+                                ToggleButton(
+                                    checked = params.granularity == mode,
+                                    onCheckedChange = {
+                                        onParams(params.copy(granularity = mode))
+                                    },
+                                    shapes = when (index) {
+                                        0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                                        modes.lastIndex ->
+                                            ButtonGroupDefaults.connectedTrailingButtonShapes()
+                                        else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                                    },
+                                    modifier = Modifier.animateWidth(interaction),
+                                    interactionSource = interaction
+                                ) {
+                                    Text(
+                                        when (mode) {
+                                            TibetanSegmenter.Granularity.COARSE ->
+                                                stringResource(R.string.granularity_coarse)
+                                            TibetanSegmenter.Granularity.PRECISE ->
+                                                stringResource(R.string.granularity_precise)
+                                            TibetanSegmenter.Granularity.FINE ->
+                                                stringResource(R.string.granularity_fine)
+                                        }
+                                    )
+                                }
+                            },
+                            { }
                         )
                     }
                 }
@@ -607,22 +683,31 @@ class MainActivity : ComponentActivity() {
                     ),
                     style = MaterialTheme.typography.bodyMedium
                 )
+                // Expressive slider: the thumb morphs while pressed and the
+                // track renders the M3 stop indicator.
+                val biasState = rememberSliderState(
+                    params.longWordBias.toFloat(),
+                    0,
+                    SegmentationSettings.MIN_BIAS..SegmentationSettings.MAX_BIAS
+                )
                 Slider(
-                    value = params.longWordBias.toFloat(),
-                    onValueChange = { onParams(params.copy(longWordBias = it.toDouble())) },
-                    valueRange = SegmentationSettings.MIN_BIAS..SegmentationSettings.MAX_BIAS
+                    state = biasState,
+                    onValueChange = { onParams(params.copy(longWordBias = it.toDouble())) }
                 )
                 Text(
                     stringResource(R.string.settings_max_syllables, params.maxSyllables),
                     style = MaterialTheme.typography.bodyMedium
                 )
+                val maxState = rememberSliderState(
+                    params.maxSyllables.toFloat(),
+                    SegmentationSettings.MAX_SYLLABLES -
+                        SegmentationSettings.MIN_SYLLABLES - 1,
+                    SegmentationSettings.MIN_SYLLABLES.toFloat()..
+                        SegmentationSettings.MAX_SYLLABLES.toFloat()
+                )
                 Slider(
-                    value = params.maxSyllables.toFloat(),
-                    onValueChange = { onParams(params.copy(maxSyllables = it.toInt())) },
-                    valueRange = SegmentationSettings.MIN_SYLLABLES.toFloat()..
-                        SegmentationSettings.MAX_SYLLABLES.toFloat(),
-                    steps = SegmentationSettings.MAX_SYLLABLES -
-                        SegmentationSettings.MIN_SYLLABLES - 1
+                    state = maxState,
+                    onValueChange = { onParams(params.copy(maxSyllables = it.toInt())) }
                 )
                 Spacer(Modifier.height(4.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -643,6 +728,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @Composable
     private fun SearchResults(
         outcome: DictionaryQuery.Outcome,
@@ -652,37 +738,81 @@ class MainActivity : ComponentActivity() {
         hasDictionary: Boolean,
         modifier: Modifier = Modifier
     ) {
-        when {
-            querying -> Box(modifier, contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    LoadingIndicator(modifier = Modifier.size(48.dp))
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        stringResource(R.string.search_searching),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-            !hasDictionary -> InfoText(stringResource(R.string.search_no_dict), modifier)
-            outcome.error != null -> InfoText(outcome.error!!, modifier)
-            outcome.direction == DictionaryQuery.Direction.NONE ->
-                InfoText(stringResource(R.string.search_empty), modifier)
-            outcome.hits.isEmpty() && outcome.segments.isEmpty() ->
-                InfoText(stringResource(R.string.search_no_result), modifier)
-            else -> LazyColumn(
-                modifier = modifier,
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                if (outcome.segments.isNotEmpty()) {
-                    item { SectionLabel(stringResource(R.string.search_tokenized, outcome.segments.size)) }
-                    items(outcome.segments.size) { index ->
-                        val (token, hit) = outcome.segments[index]
-                        SegmentCard(token, hit, segmentKinds.getOrElse(index) { "WORD" })
+        val motion = MaterialTheme.motionScheme
+        val stateKey = when {
+            querying -> "querying"
+            !hasDictionary -> "no_dict"
+            outcome.error != null -> "error"
+            outcome.direction == DictionaryQuery.Direction.NONE -> "empty"
+            outcome.hits.isEmpty() && outcome.segments.isEmpty() -> "no_result"
+            outcome.segments.isNotEmpty() -> "segments"
+            else -> "hits"
+        }
+        AnimatedContent(
+            targetState = stateKey,
+            transitionSpec = { expressiveFade(motion) },
+            label = "search-results",
+            modifier = modifier
+        ) {
+            when {
+                querying -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        ContainedLoadingIndicator()
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            stringResource(R.string.search_searching),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
-                } else {
-                    item { SectionLabel(stringResource(R.string.search_results, outcome.hits.size)) }
-                    items(outcome.hits.size) { index -> HitCard(outcome.hits[index], queryText) }
+                }
+                !hasDictionary -> InfoText(stringResource(R.string.search_no_dict), Modifier.fillMaxSize())
+                outcome.error != null -> InfoText(outcome.error, Modifier.fillMaxSize())
+                outcome.direction == DictionaryQuery.Direction.NONE ->
+                    InfoText(stringResource(R.string.search_empty), Modifier.fillMaxSize())
+                outcome.hits.isEmpty() && outcome.segments.isEmpty() ->
+                    InfoText(stringResource(R.string.search_no_result), Modifier.fillMaxSize())
+                else -> LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    if (outcome.segments.isNotEmpty()) {
+                        item { SectionLabel(stringResource(R.string.search_tokenized, outcome.segments.size)) }
+                        items(outcome.segments.size) { index ->
+                            val (token, hit) = outcome.segments[index]
+                            SegmentCard(
+                                token,
+                                hit,
+                                segmentKinds.getOrElse(index) { "WORD" },
+                                Modifier.animateItem(
+                                    MaterialTheme.motionScheme.defaultEffectsSpec(),
+                                    spring(
+                                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                                        stiffness = Spring.StiffnessMedium,
+                                        visibilityThreshold = IntOffset.VisibilityThreshold
+                                    ),
+                                    MaterialTheme.motionScheme.fastEffectsSpec()
+                                )
+                            )
+                        }
+                    } else {
+                        item { SectionLabel(stringResource(R.string.search_results, outcome.hits.size)) }
+                        items(outcome.hits.size) { index ->
+                            HitCard(
+                                outcome.hits[index],
+                                queryText,
+                                Modifier.animateItem(
+                                    MaterialTheme.motionScheme.defaultEffectsSpec(),
+                                    spring(
+                                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                                        stiffness = Spring.StiffnessMedium,
+                                        visibilityThreshold = IntOffset.VisibilityThreshold
+                                    ),
+                                    MaterialTheme.motionScheme.fastEffectsSpec()
+                                )
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -712,9 +842,13 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun HitCard(hit: DictionaryQuery.Hit, queryText: String) {
+    private fun HitCard(
+        hit: DictionaryQuery.Hit,
+        queryText: String,
+        modifier: Modifier = Modifier
+    ) {
         Card(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.medium,
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -790,10 +924,15 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun SegmentCard(token: String, hit: DictionaryQuery.Hit?, kind: String) {
+    private fun SegmentCard(
+        token: String,
+        hit: DictionaryQuery.Hit?,
+        kind: String,
+        modifier: Modifier = Modifier
+    ) {
         val isParticle = kind == "PARTICLE"
         Card(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.medium,
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -824,10 +963,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @Composable
     private fun StatusCard(status: String, importing: Boolean, indexProgress: Int) {
+        val motion = MaterialTheme.motionScheme
+        val busy = importing || indexProgress > 0
         Card(
             modifier = Modifier.fillMaxWidth(),
+            shape = expressiveMorphShape(busy, "status-shape"),
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.primaryContainer,
                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer
@@ -847,13 +990,38 @@ class MainActivity : ComponentActivity() {
                         importing -> stringResource(R.string.importing)
                         else -> status
                     },
-                    transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(250)) },
+                    transitionSpec = { expressiveFade(motion) },
                     label = "status-text"
                 ) { text ->
                     Text(
                         text = text,
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
+                AnimatedVisibility(
+                    visible = busy,
+                    enter = expandVertically(
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                            stiffness = Spring.StiffnessMedium,
+                            visibilityThreshold = IntSize.VisibilityThreshold
+                        )
+                    ) + fadeIn(animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec()),
+                    exit = shrinkVertically(
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMedium,
+                            visibilityThreshold = IntSize.VisibilityThreshold
+                        )
+                    ) + fadeOut(animationSpec = MaterialTheme.motionScheme.fastEffectsSpec())
+                ) {
+                    // Expressive wavy progress: the amplitude and wavelength
+                    // animate constantly while the index is being built.
+                    LinearWavyProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 12.dp)
                     )
                 }
             }

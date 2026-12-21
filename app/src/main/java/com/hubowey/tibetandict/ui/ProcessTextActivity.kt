@@ -6,7 +6,9 @@ import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -22,20 +24,23 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -46,6 +51,8 @@ import com.hubowey.tibetandict.match.SegmentationSettings
 import com.hubowey.tibetandict.match.TibetanMatcher
 import com.hubowey.tibetandict.match.TibetanSegmenter
 import com.hubowey.tibetandict.ui.theme.TibetanDictTheme
+import com.hubowey.tibetandict.ui.theme.expressiveContentTransform
+import kotlinx.coroutines.delay
 
 /**
  * Entry point for the system text-selection menu and share sheet, rendered
@@ -147,9 +154,10 @@ class ProcessTextActivity : ComponentActivity() {
         return UiState.Result(status, "", entry.senses)
     }
 
-    @OptIn(ExperimentalMaterial3Api::class)
+    @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
     @Composable
     private fun ResultScreen(state: UiState) {
+        val motion = MaterialTheme.motionScheme
         Scaffold(
             topBar = {
                 TopAppBar(title = { Text(stringResource(R.string.process_text_label)) })
@@ -160,10 +168,17 @@ class ProcessTextActivity : ComponentActivity() {
                     .fillMaxSize()
                     .padding(padding)
             ) {
-                when (state) {
-                    is UiState.Loading -> LoadingView()
-                    is UiState.Error -> MessageView(state.message)
-                    is UiState.Result -> ResultView(state)
+                AnimatedContent(
+                    targetState = state,
+                    transitionSpec = { expressiveContentTransform(motion) },
+                    label = "process-text-state",
+                    modifier = Modifier.fillMaxSize()
+                ) { current ->
+                    when (current) {
+                        is UiState.Loading -> LoadingView()
+                        is UiState.Error -> MessageView(current.message)
+                        is UiState.Result -> ResultView(current)
+                    }
                 }
             }
         }
@@ -177,7 +192,7 @@ class ProcessTextActivity : ComponentActivity() {
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            LoadingIndicator(modifier = Modifier.size(64.dp))
+            ContainedLoadingIndicator(modifier = Modifier.size(64.dp))
             Spacer(Modifier.height(20.dp))
             Text(
                 stringResource(R.string.loading),
@@ -202,14 +217,20 @@ class ProcessTextActivity : ComponentActivity() {
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp)
         ) {
-            AssistChip(onClick = {}, label = { Text(state.status) })
+            AssistChip(
+                onClick = {},
+                label = { Text(state.status) },
+                modifier = Modifier.staggeredEnter(0)
+            )
             Spacer(Modifier.height(16.dp))
 
             when {
                 state.senses.size == 1 -> DefinitionHtml(state.senses.first().html)
                 state.senses.size > 1 -> Senselist(state.senses)
                 else -> Card(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .staggeredEnter(1),
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                         contentColor = MaterialTheme.colorScheme.onSurface
@@ -228,7 +249,9 @@ class ProcessTextActivity : ComponentActivity() {
     @Composable
     private fun DefinitionHtml(html: String) {
         Card(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .staggeredEnter(1),
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     contentColor = MaterialTheme.colorScheme.onSurface
@@ -261,11 +284,12 @@ class ProcessTextActivity : ComponentActivity() {
     @Composable
     private fun Senselist(senses: List<DictionaryDb.Sense>) {
         Column {
-            senses.forEach { sense ->
+            senses.forEachIndexed { index, sense ->
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 14.dp),
+                        .padding(bottom = 14.dp)
+                        .staggeredEnter(index + 1),
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                         contentColor = MaterialTheme.colorScheme.onSurface
@@ -278,6 +302,33 @@ class ProcessTextActivity : ComponentActivity() {
                     )
                 }
             }
+        }
+    }
+
+    /**
+     * Staggered spring entrance: cards slide up, fade in and settle one after
+     * another so a multi-sense definition reads as a sequence, not a wall.
+     */
+    @Composable
+    private fun Modifier.staggeredEnter(index: Int): Modifier {
+        var visible by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) {
+            delay((index * 55L).coerceAtMost(330L))
+            visible = true
+        }
+        val progress by animateFloatAsState(
+            targetValue = if (visible) 1f else 0f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessMedium
+            ),
+            label = "card-enter"
+        )
+        return this.graphicsLayer {
+            alpha = progress
+            translationY = (1f - progress) * 56f
+            scaleX = 0.96f + 0.04f * progress
+            scaleY = 0.96f + 0.04f * progress
         }
     }
 
