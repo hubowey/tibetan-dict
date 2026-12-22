@@ -100,7 +100,7 @@
     <string name="language_close">Close</string>
 
     <string name="about_title">About</string>
-    <string name="about_intro">Tibetan Dictionary is an offline, on-device dictionary app. Import or download .mdx / .db / .tsv dictionaries, look up Tibetan words live with the cursor in other apps, segment long Tibetan sentences, reverse-search Chinese definitions and review automatically created flashcards. No account, OCR, overlay permission or root is needed; exported logs contain only this app\'s own output.</string>
+    <string name="about_intro">Tibetan Dictionary is an offline, on-device dictionary app. Import your own .mdx / .db / .tsv dictionaries, look up words live with the cursor in other apps, segment long Tibetan sentences, reverse-look-up entries from definitions in the target language, and review flashcards that are created automatically. No account, OCR, overlay permission or root is needed; exported logs contain only this app\'s own output.</string>
     <string name="nav_search">Search</string>
     <string name="nav_flashcards">Flashcards</string>
     <string name="nav_settings">Settings</string>
@@ -116,6 +116,8 @@
     <string name="flashcard_again">Practice again</string>
     <string name="flashcard_remembered">I remembered</string>
     <string name="flashcard_remove">Remove flashcard</string>
+    <string name="about_version">Version %1$s</string>
+    <string name="about_credits">Open source components</string>
     <string name="about_github">GitHub repository</string>
     <string name="about_close">Close</string>
     <string name="about_open_failed">No browser available to open the link</string>

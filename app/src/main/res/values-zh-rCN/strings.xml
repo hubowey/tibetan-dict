@@ -100,7 +100,7 @@
     <string name="language_close">关闭</string>
 
     <string name="about_title">关于</string>
-    <string name="about_intro">藏文词典是一款纯本地、离线的词典应用。可导入或下载 .mdx / .db / .tsv 词典，在任意应用中使用光标实时取词、对藏文长句分词，并支持中文反查和自动闪卡复习。无需账号、OCR、悬浮窗权限或 root；导出日志仅包含本应用自身的日志。</string>
+    <string name="about_intro">藏文词典是一款纯本地、离线的词典应用。可导入自己的 .mdx / .db / .tsv 词典，在任意应用中使用光标实时取词，对藏文长句分词，按释义反查词条，并自动生成闪卡复习。无需账号、OCR、悬浮窗权限或 root；导出日志仅包含本应用自身的日志。</string>
     <string name="nav_search">搜索</string>
     <string name="nav_flashcards">闪卡</string>
     <string name="nav_settings">设置</string>
@@ -116,6 +116,8 @@
     <string name="flashcard_remembered">认识了</string>
     <string name="flashcards_auto_record">查询成功时自动加入闪卡</string>
     <string name="flashcard_remove">从闪卡中移除</string>
+    <string name="about_version">版本 %1$s</string>
+    <string name="about_credits">使用的开源项目</string>
     <string name="about_github">打开 GitHub 仓库</string>
     <string name="about_close">关闭</string>
     <string name="about_open_failed">没有可用的浏览器打开链接</string>
