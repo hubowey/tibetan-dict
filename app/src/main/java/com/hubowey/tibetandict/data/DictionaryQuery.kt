@@ -198,13 +198,21 @@ internal fun mergeReverseHits(
 ): List<DictionaryQuery.Hit> {
     if (limit <= 0) return emptyList()
     val merged = linkedMapOf<String, DictionaryQuery.Hit>()
-    val maxRank = perDictionary.maxOfOrNull { it.size } ?: 0
-    for (rank in 0 until maxRank) {
-        for (hits in perDictionary) {
-            val hit = hits.getOrNull(rank) ?: continue
-            if (!merged.containsKey(hit.headword)) merged[hit.headword] = hit
+    val positions = IntArray(perDictionary.size)
+    while (true) {
+        var added = false
+        for (index in perDictionary.indices) {
+            val hits = perDictionary[index]
+            while (positions[index] < hits.size) {
+                val hit = hits[positions[index]++]
+                if (merged.containsKey(hit.headword)) continue
+                merged[hit.headword] = hit
+                added = true
+                break
+            }
             if (merged.size >= limit) return merged.values.toList()
         }
+        if (!added) break
     }
     return merged.values.toList()
 }
