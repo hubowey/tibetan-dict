@@ -155,7 +155,8 @@ class DictionaryDb(private val context: Context) : DictionarySource {
             val sql = """SELECT w.id, w.headword FROM senses_fts f
                         JOIN senses s ON s.id=f.rowid
                         JOIN words w ON w.id=s.word_id
-                        WHERE senses_fts MATCH ? LIMIT $limit"""
+                        WHERE senses_fts MATCH ?
+                        ORDER BY bm25(senses_fts)"""
             // Exact phrase first; a bareword prefix then catches partial input
             // (unicode61 keeps consecutive CJK characters in one token).
             val expressions = listOfNotNull(escapeFts(text), prefixToken(text))
@@ -164,16 +165,24 @@ class DictionaryDb(private val context: Context) : DictionarySource {
                 val c = try { db!!.rawQuery(sql, arrayOf(expr)) } catch (_: Throwable) { continue }
                 c.use {
                     while (it.moveToNext() && rows.size < limit) {
-                        rows[it.getLong(0)] = it.getString(1) ?: ""
+                        val id = it.getLong(0)
+                        if (!rows.containsKey(id)) rows[id] = it.getString(1) ?: ""
                     }
                 }
             }
         } else {
             val c = db!!.rawQuery(
-                """SELECT w.id, w.headword FROM senses s
+                """SELECT w.id, w.headword,
+                          MIN(CASE WHEN s.plain = ? THEN 0
+                                   WHEN instr(s.plain, ?) = 1 THEN 1 ELSE 2 END) AS match_rank,
+                          MIN(LENGTH(s.plain)) AS sense_length
+                   FROM senses s
                    JOIN words w ON w.id=s.word_id
-                   WHERE s.plain LIKE ? ESCAPE '\\' LIMIT $limit""",
-                arrayOf("%${escapeLike(text)}%")
+                   WHERE s.plain LIKE ? ESCAPE '\'
+                   GROUP BY w.id, w.headword
+                   ORDER BY match_rank, sense_length
+                   LIMIT $limit""",
+                arrayOf(text, text, "%${escapeLike(text)}%")
             )
             c.use { while (it.moveToNext()) rows[it.getLong(0)] = it.getString(1) ?: "" }
         }

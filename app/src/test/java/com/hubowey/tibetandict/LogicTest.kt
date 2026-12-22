@@ -2,6 +2,9 @@ package com.hubowey.tibetandict
 
 import com.hubowey.tibetandict.data.DictionaryDb
 import com.hubowey.tibetandict.data.DictionarySource
+import com.hubowey.tibetandict.data.DictionaryQuery
+import com.hubowey.tibetandict.data.mergeReverseHits
+import com.hubowey.tibetandict.data.flashcardReviewSchedule
 import com.hubowey.tibetandict.match.SegmentVocab
 import com.hubowey.tibetandict.match.TibetanMatcher
 import com.hubowey.tibetandict.match.TibetanSegmenter
@@ -73,5 +76,36 @@ class LogicTest {
         assertNull(CursorWordPicker.pick("hello", 2, null, params))
         assertNull(CursorWordPicker.pick("", 0, null, params))
         assertNull(CursorWordPicker.pick("，。", 0, null, params))
+    }
+
+    @Test
+    fun flashcardReviewUsesSpacedIntervalsAndShortRetry() {
+        val now = 1_000_000L
+        val first = flashcardReviewSchedule(0, remembered = true, now = now)
+        assertEquals(1, first.intervalDays)
+        assertEquals(24 * 60 * 60 * 1000L, first.dueAt - now)
+
+        val second = flashcardReviewSchedule(
+            first.intervalDays, remembered = true, now = now
+        )
+        assertEquals(3, second.intervalDays)
+        val retry = flashcardReviewSchedule(
+            second.intervalDays, remembered = false, now = now
+        )
+        assertEquals(0, retry.intervalDays)
+        assertEquals(10 * 60 * 1000L, retry.dueAt - now)
+    }
+
+    @Test
+    fun reverseResultsMergeDictionaryRanksWithoutStarvingLaterDictionaries() {
+        fun hit(headword: String) = DictionaryQuery.Hit(headword, emptyList(), "reverse")
+        val merged = mergeReverseHits(
+            listOf(
+                listOf(hit("A"), hit("B"), hit("C")),
+                listOf(hit("X"), hit("A"), hit("Y"))
+            ),
+            limit = 5
+        )
+        assertEquals(listOf("A", "X", "B", "Y", "C"), merged.map { it.headword })
     }
 }

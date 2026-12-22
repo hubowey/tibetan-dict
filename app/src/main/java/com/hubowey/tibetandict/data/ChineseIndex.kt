@@ -47,6 +47,9 @@ object ChineseIndex {
     fun path(context: Context, id: String): String = File(context.filesDir, fileName(id)).absolutePath
     fun exists(context: Context, id: String): Boolean = File(context.filesDir, fileName(id)).isFile
 
+    fun hasUsableIndex(context: Context, id: String): Boolean =
+        exists(context, id) && reader(path(context, id), id) != null
+
     /**
      * Rebuild the index into a temporary file and atomically replace the old
      * one. [onProgress] reports the number of indexed senses on the caller's
@@ -210,7 +213,7 @@ object ChineseIndex {
             val sql = """SELECT z.headword, z.plain FROM zh_fts f
                          JOIN zh z ON z.rowid=f.rowid
                          WHERE zh_fts MATCH ?
-                         ORDER BY bm25(zh_fts, 10.0, 1.0) LIMIT $ftsBudget"""
+                         ORDER BY bm25(zh_fts, 10.0, 1.0)"""
             val phrase = escapeFts(query)
             val bi = bigrams(query)
             // A quoted FTS5 phrase cannot take a trailing '*', so the old
@@ -251,8 +254,12 @@ object ChineseIndex {
             val remaining = limit - out.size
             val c = try {
                 reader.db.rawQuery(
-                    "SELECT headword, plain FROM zh WHERE plain LIKE ? ESCAPE '\\' LIMIT $remaining",
-                    arrayOf("%${escapeLike(query)}%")
+                    """SELECT headword, MIN(plain) FROM zh
+                       WHERE plain LIKE ? ESCAPE '\'
+                       GROUP BY headword
+                       ORDER BY MIN(CASE WHEN plain = ? THEN 0 ELSE 1 END), MIN(LENGTH(plain))
+                       LIMIT $remaining""",
+                    arrayOf("%${escapeLike(query)}%", query)
                 )
             } catch (_: Throwable) {
                 null
@@ -273,15 +280,26 @@ object ChineseIndex {
         readers.remove(id)?.db?.close()
         return@synchronized try {
             val db = SQLiteDatabase.openDatabase(p, null, SQLiteDatabase.OPEN_READONLY)
-            val fts = try {
-                // An unpopulated external-content table would make every
-                // FTS5 tier return nothing; fall back to LIKE in that case.
-                db.rawQuery("SELECT count(*) FROM zh_fts", null)
-                    .use { it.moveToFirst() && it.getLong(0) > 0 }
-            } catch (_: Throwable) {
-                false
+            try {
+                val hasRows = db.rawQuery("SELECT 1 FROM zh LIMIT 1", null)
+                    .use { it.moveToFirst() }
+                if (!hasRows) {
+                    db.close()
+                    return@synchronized null
+                }
+                val fts = try {
+                    // An unpopulated external-content table would make every
+                    // FTS5 tier return nothing; fall back to LIKE in that case.
+                    db.rawQuery("SELECT count(*) FROM zh_fts", null)
+                        .use { it.moveToFirst() && it.getLong(0) > 0 }
+                } catch (_: Throwable) {
+                    false
+                }
+                Reader(db, fts).also { readers[id] = it }
+            } catch (t: Throwable) {
+                db.close()
+                throw t
             }
-            Reader(db, fts).also { readers[id] = it }
         } catch (t: Throwable) {
             Log.w(TAG, "Cannot open Chinese index", t)
             null

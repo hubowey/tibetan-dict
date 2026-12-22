@@ -26,7 +26,7 @@
     <string name="loading">Searching…</string>
     <string name="load_failed_detail">Could not load dictionary: %1$s</string>
     <string name="match_failed">Query error:</string>
-    <string name="app_tagline">Tibetan Dictionary · Tap to translate</string>
+    <string name="app_tagline">Tibetan Dictionary · Live cursor lookup</string>
     <string name="status_heading">Active dictionaries</string>
     <string name="splash_title">བོད་ཡིག་ཚིག་མཛོད།</string>
     <string name="splash_subtitle">Tibetan Dictionary</string>
@@ -47,19 +47,13 @@
     <string name="search_searching">Searching…</string>
     <string name="search_hit_context">Matching definition</string>
 
-    <string name="tap_service_label">Tibetan Dictionary · Screen word picker</string>
-    <string name="tap_settings_title">Screen word picker</string>
-    <string name="tap_settings_on">On · shows a definition when the cursor rests on a Tibetan phrase; the bubble picks static text</string>
-    <string name="tap_settings_off">Off · enables live cursor lookup and bubble picking when switched on</string>
+    <string name="tap_service_label">Tibetan Dictionary · Live cursor lookup</string>
+    <string name="tap_settings_title">Live cursor lookup</string>
+    <string name="tap_settings_on">On · shows a definition when the cursor rests on a Tibetan phrase</string>
+    <string name="tap_settings_off">Off · enable to look up words in other apps</string>
     <string name="tap_settings_action">Turn on</string>
     <string name="tap_settings_opened">On</string>
-    <string name="tap_settings_hint">Enable it once in system settings; no overlay permission, root, OCR or network needed. Live cursor lookup can be turned off in Segmentation settings.</string>
-    <string name="tap_pick_hint">Tap the text to translate · tap empty space to cancel</string>
-    <string name="tap_no_text">No readable text on screen; try selecting text and choosing Tibetan Dictionary</string>
-    <string name="tap_result_title">Screen lookup</string>
-    <string name="tap_result_empty">No match found</string>
-    <string name="tap_result_querying">Searching…</string>
-    <string name="tap_bubble_desc">Screen word picker</string>
+    <string name="tap_settings_hint">Enable it once in system settings; text is read only when the cursor or selection changes and is never networked, stored or uploaded.</string>
 
     <string name="granularity_precise">Precise</string>
     <string name="granularity_fine">Fine</string>
@@ -75,11 +69,11 @@
     <string name="settings_long_word">Long-word bias: %1$s (higher values avoid over-splitting)</string>
     <string name="settings_max_syllables">Maximum word length: %1$d syllables</string>
     <string name="settings_cursor_mode">Live cursor lookup</string>
-    <string name="settings_cursor_hint">Show a definition when the cursor rests on a Tibetan phrase; off leaves only the bubble</string>
+    <string name="settings_cursor_hint">Show a definition when the cursor rests on a Tibetan phrase in another app</string>
 
     <string name="tap_cursor_title">Cursor lookup</string>
     <string name="tap_cursor_empty">No Tibetan phrase at the cursor</string>
-    <string name="tap_service_desc_cursor">Reads on-screen text to show Tibetan Dictionary definitions. Only used when the cursor moves or you tap the bubble to enter picking mode; never networked, stored or uploaded, and not used for anything else.</string>
+    <string name="tap_service_desc_cursor">Reads text only when the cursor or selection changes to show Tibetan Dictionary definitions; never networked, stored or uploaded, and not used for anything else.</string>
 
     <string name="library_title">Dictionary library</string>
     <string name="library_enabled_count">%1$d enabled</string>
@@ -102,12 +96,26 @@
 
     <string name="language_title">Language</string>
     <string name="language_switch">Change language</string>
-    <string name="language_dialog_hint">By default the app follows the system language. You can pin English or Simplified Chinese here instead; the choice applies to the whole app, including the text-selection menu and on-screen lookup.</string>
+    <string name="language_dialog_hint">By default the app follows the system language. You can pin English or Simplified Chinese here instead; the choice applies to the whole app, including the text-selection menu and live cursor lookup.</string>
     <string name="language_follow_system">Follow system</string>
     <string name="language_close">Close</string>
 
     <string name="about_title">About</string>
-    <string name="about_intro">Tibetan Dictionary is an offline, on-device dictionary app. Import or download .mdx / .db / .tsv dictionaries, translate selected text in any app, pick words on screen with the accessibility bubble, segment long Tibetan sentences, and look up Chinese definitions. No account, OCR, overlay permission or root is needed; exported logs contain only this app\'s own output.</string>
+    <string name="about_intro">Tibetan Dictionary is an offline, on-device dictionary app. Import or download .mdx / .db / .tsv dictionaries, look up Tibetan words live with the cursor in other apps, segment long Tibetan sentences, reverse-search Chinese definitions and review automatically created flashcards. No account, OCR, overlay permission or root is needed; exported logs contain only this app\'s own output.</string>
+    <string name="nav_search">Search</string>
+    <string name="nav_flashcards">Flashcards</string>
+    <string name="nav_settings">Settings</string>
+    <string name="flashcards_title">Flashcard review</string>
+    <string name="flashcards_progress">%1$d due · %2$d total</string>
+    <string name="flashcards_empty">No flashcards yet</string>
+    <string name="flashcards_none_due">No cards are due right now</string>
+    <string name="flashcards_auto_add_hint">Successful searches and live cursor lookups are added automatically.</string>
+    <string name="flashcard_front_label">Word</string>
+    <string name="flashcard_back_label">Definition</string>
+    <string name="flashcard_show_answer">Show definition</string>
+    <string name="flashcard_again">Practice again</string>
+    <string name="flashcard_remembered">I remembered</string>
+    <string name="flashcard_remove">Remove flashcard</string>
     <string name="about_github">GitHub repository</string>
     <string name="about_close">Close</string>
     <string name="about_open_failed">No browser available to open the link</string>

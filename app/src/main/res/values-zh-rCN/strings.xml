@@ -26,7 +26,7 @@
     <string name="loading">正在查询…</string>
     <string name="load_failed_detail">词库加载失败：%1$s</string>
     <string name="match_failed">查询出错：</string>
-    <string name="app_tagline">藏文词典 · 划词即译</string>
+    <string name="app_tagline">藏文词典 · 光标实时取词</string>
     <string name="status_heading">当前词库</string>
     <string name="splash_title">བོད་ཡིག་ཚིག་མཛོད།</string>
     <string name="splash_subtitle">藏文词典</string>
@@ -47,19 +47,13 @@
     <string name="search_searching">正在查询…</string>
     <string name="search_hit_context">命中释义</string>
 
-    <string name="tap_service_label">藏文词典 · 屏幕取词</string>
-    <string name="tap_settings_title">屏幕取词</string>
-    <string name="tap_settings_on">已开启 · 光标停在藏文词组上即显示释义，悬浮球可点选静态文字</string>
-    <string name="tap_settings_off">未开启 · 开启后支持光标实时取词与悬浮球点选</string>
+    <string name="tap_service_label">藏文词典 · 光标实时取词</string>
+    <string name="tap_settings_title">光标实时取词</string>
+    <string name="tap_settings_on">已开启 · 光标停在藏文词组上时显示释义</string>
+    <string name="tap_settings_off">未开启 · 开启后可在其他应用中实时查词</string>
     <string name="tap_settings_action">去开启</string>
     <string name="tap_settings_opened">已开启</string>
-    <string name="tap_settings_hint">在系统设置里开启一次即可；无需悬浮窗权限、root、OCR 或联网。可在「分词设置」里关闭光标实时取词。</string>
-    <string name="tap_pick_hint">点选要翻译的文字 · 点空白处取消</string>
-    <string name="tap_no_text">当前屏幕没有可读取的文字，可改用选中文字后的「藏文词典」</string>
-    <string name="tap_result_title">屏幕取词</string>
-    <string name="tap_result_empty">未找到匹配</string>
-    <string name="tap_result_querying">正在查询…</string>
-    <string name="tap_bubble_desc">屏幕取词</string>
+    <string name="tap_settings_hint">在系统设置里开启一次即可；仅在光标移动或文本选择变化时读取文字，不联网、不保存、不上传。</string>
 
     <string name="granularity_precise">精确优先</string>
     <string name="granularity_fine">细粒度</string>
@@ -75,11 +69,11 @@
     <string name="settings_long_word">长词优先强度：%1$s（越大越不容易切碎）</string>
     <string name="settings_max_syllables">最大词长：%1$d 个音节</string>
     <string name="settings_cursor_mode">光标实时取词</string>
-    <string name="settings_cursor_hint">光标停在藏文词组上时自动显示释义；关闭后只保留悬浮球点选</string>
+    <string name="settings_cursor_hint">在其他应用中将光标停在藏文词组上时自动显示释义</string>
 
     <string name="tap_cursor_title">光标取词</string>
     <string name="tap_cursor_empty">光标处未识别到藏文词组</string>
-    <string name="tap_service_desc_cursor">读取屏幕上的文字，用于显示藏文词典释义。仅在光标移动或你点击悬浮球进入取词模式时读取；不联网、不保存、不上传，不用于其他用途。</string>
+    <string name="tap_service_desc_cursor">仅在光标移动或文本选择变化时读取文字，用于显示藏文词典释义；不联网、不保存、不上传，不用于其他用途。</string>
 
     <string name="library_title">词典库</string>
     <string name="library_enabled_count">已启用 %1$d 部</string>
@@ -102,12 +96,26 @@
 
     <string name="language_title">语言</string>
     <string name="language_switch">切换语言</string>
-    <string name="language_dialog_hint">默认跟随系统语言，也可以固定为英语或简体中文；设置对整个应用生效，包括划词菜单与屏幕取词。</string>
+    <string name="language_dialog_hint">默认跟随系统语言，也可以固定为英语或简体中文；设置对整个应用生效，包括划词菜单与光标取词。</string>
     <string name="language_follow_system">跟随系统</string>
     <string name="language_close">关闭</string>
 
     <string name="about_title">关于</string>
-    <string name="about_intro">藏文词典是一款纯本地、离线的词典应用。可导入或下载 .mdx / .db / .tsv 词典，在任意应用中划词翻译、用悬浮球屏幕取词、对藏文长句分词，并支持中文反查。无需账号、OCR、悬浮窗权限或 root；导出日志仅包含本应用自身的日志。</string>
+    <string name="about_intro">藏文词典是一款纯本地、离线的词典应用。可导入或下载 .mdx / .db / .tsv 词典，在任意应用中使用光标实时取词、对藏文长句分词，并支持中文反查和自动闪卡复习。无需账号、OCR、悬浮窗权限或 root；导出日志仅包含本应用自身的日志。</string>
+    <string name="nav_search">搜索</string>
+    <string name="nav_flashcards">闪卡</string>
+    <string name="nav_settings">设置</string>
+    <string name="flashcards_title">闪卡复习</string>
+    <string name="flashcards_progress">待复习 %1$d 张 · 共 %2$d 张</string>
+    <string name="flashcards_empty">还没有闪卡</string>
+    <string name="flashcards_none_due">目前没有待复习的卡片</string>
+    <string name="flashcards_auto_add_hint">主界面搜索和光标取词成功的词条都会自动加入闪卡。</string>
+    <string name="flashcard_front_label">词条</string>
+    <string name="flashcard_back_label">释义</string>
+    <string name="flashcard_show_answer">显示释义</string>
+    <string name="flashcard_again">再练一次</string>
+    <string name="flashcard_remembered">认识了</string>
+    <string name="flashcard_remove">从闪卡中移除</string>
     <string name="about_github">打开 GitHub 仓库</string>
     <string name="about_close">关闭</string>
     <string name="about_open_failed">没有可用的浏览器打开链接</string>

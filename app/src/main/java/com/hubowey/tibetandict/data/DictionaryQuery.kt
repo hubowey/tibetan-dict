@@ -73,27 +73,9 @@ object DictionaryQuery {
         // Direction is inferred from the script: Chinese input reverses the
         // lookup, Tibetan input goes through the tiered tolerant matcher.
         if (isChineseInput(text)) {
-            // Prefer the full-coverage shadow index: all headwords, bigram
-            // granularity and bm25 ordering. Fall back to the backend's
-            // built-in reverse lookup if the index has not been built yet.
-            val indexed = try {
-                ChineseIndex.lookup(context, text, 40, DictionaryManager.enabledIds(context))
-            } catch (_: Throwable) {
-                emptyList()
-            }
-            if (indexed.isNotEmpty()) {
-                val hits = indexed.map { idx ->
-                    val entry = try { source.lookupExact(idx.headword) } catch (_: Throwable) { null }
-                    val senses = entry?.senses?.takeIf { it.isNotEmpty() }
-                        ?: listOf(DictionaryDb.Sense(idx.snippet, idx.snippet))
-                    Hit(idx.headword, senses, "reverse", idx.snippet)
-                }
-                return@withContext Outcome(Direction.CHINESE, hits)
-            }
-            val entries = try { source.lookupChinese(text, 40) } catch (_: Throwable) { emptyList() }
             return@withContext Outcome(
                 Direction.CHINESE,
-                entries.map { Hit(it.headword, it.senses, "reverse") }
+                reverseHits(context, text, source, 40)
             )
         }
 
@@ -130,17 +112,28 @@ object DictionaryQuery {
     private fun wordHits(text: String, source: DictionarySource): List<Hit> {
         val matcher = TibetanMatcher(source)
         val hits = linkedMapOf<String, Hit>()
+        val normalized = matcher.normalize(text)
         try {
             val best = matcher.match(text)
             best.entry?.let { hits[it.headword] = Hit(it.headword, it.senses, best.tier) }
         } catch (_: Throwable) {
         }
+        if (normalized.isEmpty()) return hits.values.toList()
         val candidates = linkedSetOf<String>()
         try { candidates.addAll(source.recallByPrefix(text, 12)) } catch (_: Throwable) {}
         try {
             candidates.addAll(source.recallBySyllables(matcher.syllables(text), 12))
         } catch (_: Throwable) {}
-        for (candidate in candidates) {
+        val rankedCandidates = candidates.mapNotNull { candidate ->
+            var score = matcher.similarity(normalized, candidate)
+            if (candidate.startsWith(normalized)) score = maxOf(score, 0.75)
+            if (score >= 0.5) candidate to score else null
+        }.sortedWith(
+            compareByDescending<Pair<String, Double>> { it.second }
+                .thenBy { it.first.length }
+                .thenBy { it.first }
+        )
+        for ((candidate, _) in rankedCandidates) {
             if (hits.size >= 9) break
             if (hits.containsKey(candidate)) continue
             val entry = try { source.lookupExact(candidate) } catch (_: Throwable) { null }
@@ -150,6 +143,68 @@ object DictionaryQuery {
         return hits.values.toList()
     }
 
+    private fun reverseHits(
+        context: Context,
+        text: String,
+        source: DictionarySource,
+        limit: Int
+    ): List<Hit> {
+        val enabled = DictionaryManager.installed(context).filter { it.enabled }
+        val composite = source as? CompositeDictionarySource
+        val children = composite?.children()
+        if (children == null || children.size != enabled.size) {
+            return try {
+                source.lookupChinese(text, limit).map { Hit(it.headword, it.senses, "reverse") }
+            } catch (_: Throwable) {
+                emptyList()
+            }
+        }
+
+        val perDictionary = enabled.mapIndexed { index, dictionary ->
+            if (ChineseIndex.hasUsableIndex(context, dictionary.id)) {
+                try {
+                    ChineseIndex.lookup(context, text, limit, listOf(dictionary.id)).map { indexed ->
+                        val entry = try {
+                            children[index].lookupExact(indexed.headword)
+                        } catch (_: Throwable) {
+                            null
+                        }
+                        val senses = entry?.senses?.takeIf { it.isNotEmpty() }
+                            ?: listOf(DictionaryDb.Sense(indexed.snippet, indexed.snippet))
+                        Hit(indexed.headword, senses, "reverse", indexed.snippet)
+                    }
+                } catch (_: Throwable) {
+                    emptyList()
+                }
+            } else {
+                try {
+                    children[index].lookupChinese(text, limit)
+                        .map { Hit(it.headword, it.senses, "reverse") }
+                } catch (_: Throwable) {
+                    emptyList()
+                }
+            }
+        }
+        return mergeReverseHits(perDictionary, limit)
+    }
+
     private fun isChineseInput(text: String): Boolean =
         text.none { it.code in 0x0F00..0x0FFF } && text.any { it.code in 0x4E00..0x9FFF }
+}
+
+internal fun mergeReverseHits(
+    perDictionary: List<List<DictionaryQuery.Hit>>,
+    limit: Int
+): List<DictionaryQuery.Hit> {
+    if (limit <= 0) return emptyList()
+    val merged = linkedMapOf<String, DictionaryQuery.Hit>()
+    val maxRank = perDictionary.maxOfOrNull { it.size } ?: 0
+    for (rank in 0 until maxRank) {
+        for (hits in perDictionary) {
+            val hit = hits.getOrNull(rank) ?: continue
+            if (!merged.containsKey(hit.headword)) merged[hit.headword] = hit
+            if (merged.size >= limit) return merged.values.toList()
+        }
+    }
+    return merged.values.toList()
 }

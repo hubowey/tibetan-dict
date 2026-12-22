@@ -33,7 +33,7 @@ class TapPopupCard(
             background = GradientDrawable().apply {
                 setColor(palette.card)
                 cornerRadius = 20f * density
-                setStroke((1 * density).toInt(), palette.hotzoneStroke)
+                setStroke((1 * density).toInt(), palette.accentBorder)
             }
             elevation = 12f * density
             val pad = (16 * density).toInt()
@@ -58,7 +58,7 @@ class TapPopupCard(
             val vp = (6 * density).toInt()
             setPadding(hp, vp, hp, vp)
             background = GradientDrawable().apply {
-                setColor(palette.hotzoneFill)
+                setColor(palette.accentContainer)
                 cornerRadius = 14f * density
             }
             setOnClickListener { onClose() }

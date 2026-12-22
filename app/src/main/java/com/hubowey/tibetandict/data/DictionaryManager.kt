@@ -23,6 +23,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 object DictionaryManager {
 
+    const val INDEX_READY = -1
+
     private const val TAG = "DictManager"
     private const val PREFS = "dictionary_library"
     private const val KEY_INSTALLED = "installed"
@@ -44,7 +46,7 @@ object DictionaryManager {
     private val lock = Any()
     private val indexScheduled = AtomicBoolean(false)
 
-    /** Main-thread observer for shadow-index builds (processed sense count, 0 = done). */
+    /** Main-thread observer for build progress; [INDEX_READY] signals a completed rebuild. */
     @Volatile
     private var indexProgressListener: ((Int) -> Unit)? = null
 
@@ -225,7 +227,7 @@ object DictionaryManager {
             var builtAny = false
             try {
                 val pending = installed(app).filter {
-                    it.enabled && !ChineseIndex.exists(app, it.id)
+                    it.enabled && !ChineseIndex.hasUsableIndex(app, it.id)
                 }
                 for (entry in pending) {
                     val source = synchronized(lock) { backendCache[entry.path] } ?: continue
@@ -241,6 +243,7 @@ object DictionaryManager {
                 }
             } finally {
                 reportIndexProgress(0)
+                if (builtAny) reportIndexProgress(INDEX_READY)
                 indexScheduled.set(false)
                 // A dictionary enabled while this worker was running would be
                 // skipped by the compareAndSet above. Re-check once, but only

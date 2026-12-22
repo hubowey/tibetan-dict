@@ -24,9 +24,7 @@ import com.hubowey.tibetandict.ui.theme.expressiveFade
 import com.hubowey.tibetandict.ui.theme.expressiveMorphShape
 
 /**
- * Compact settings entry for the single user action this feature requires:
- * switching the accessibility service on. The rest (bubble, hotzones,
- * result card) lives entirely inside the bound service.
+ * Compact settings card for enabling live cursor lookup.
  */
 @Composable
 fun TapServiceCard(enabled: Boolean, onOpenSettings: () -> Unit) {

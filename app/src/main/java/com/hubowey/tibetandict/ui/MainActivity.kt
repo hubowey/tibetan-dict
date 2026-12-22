@@ -11,7 +11,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
@@ -37,14 +36,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.ImportContacts
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.AssistChip
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonGroup
@@ -59,6 +61,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -69,6 +73,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -97,6 +102,8 @@ import com.hubowey.tibetandict.data.DictionaryCatalog
 import com.hubowey.tibetandict.data.DictionaryCatalogData
 import com.hubowey.tibetandict.data.DictionaryManager
 import com.hubowey.tibetandict.data.DictionaryQuery
+import com.hubowey.tibetandict.data.Flashcard
+import com.hubowey.tibetandict.data.FlashcardStore
 import com.hubowey.tibetandict.match.SegmentationSettings
 import com.hubowey.tibetandict.match.TibetanSegmenter
 import com.hubowey.tibetandict.tap.TakeWordAccessibilityService
@@ -113,12 +120,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Launcher screen built with Material 3 Expressive components. A spring-driven
- * typewriter splash introduces the app; the user can then import an .mdx, a
- * converted .db or a plain-text glossary, export logs, and query the active
- * dictionary directly from the search box (both Tibetan->Chinese and
- * Chinese->Tibetan). Import, index loading and queries never run on the main
- * thread. No storage permission is required (SAF).
+ * Launcher screen built with Material 3 Expressive components. A typewriter
+ * splash introduces the app; users can manage dictionaries and query in-app.
+ * Import, index loading and queries never run on the main thread.
  */
 class MainActivity : ComponentActivity() {
 
@@ -166,9 +170,8 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Expressive typewriter splash: the Tibetan title is typed out one glyph
-     * at a time with a blinking caret, then the whole block springs in. Tapping
-     * anywhere skips it.
+     * Typewriter splash: the Tibetan title is revealed syllable by syllable
+     * with a blinking caret. Tapping anywhere skips it.
      */
     @Composable
     private fun SplashScreen(onFinished: () -> Unit) {
@@ -205,22 +208,6 @@ class MainActivity : ComponentActivity() {
             label = "splash-alpha"
         )
 
-        // Each revealed syllable lands with a small spring overshoot, so the
-        // typewriter reads as keypresses rather than a static string growing.
-        val typedScale = remember { Animatable(1f) }
-        LaunchedEffect(typedCount) {
-            if (typedCount > 0) {
-                typedScale.snapTo(1.12f)
-                typedScale.animateTo(
-                    1f,
-                    spring(
-                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                        stiffness = Spring.StiffnessMedium
-                    )
-                )
-            }
-        }
-
         val caretAlpha by rememberInfiniteTransition(label = "caret").animateFloat(
             initialValue = 1f,
             targetValue = 0f,
@@ -231,10 +218,10 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(Unit) {
             entered = true
             for (i in 1..steps.size) {
-                delay(140L)
+                delay(115L)
                 typedCount = i
             }
-            delay(900L)
+            delay(650L)
             onFinished()
         }
 
@@ -247,27 +234,26 @@ class MainActivity : ComponentActivity() {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.graphicsLayer {
-                    scaleX = enterScale * typedScale.value
-                    scaleY = enterScale * typedScale.value
+                    scaleX = enterScale
+                    scaleY = enterScale
                     alpha = enterAlpha
                 }
             ) {
-                Text(
-                    text = steps.take(typedCount).joinToString(""),
-                    style = MaterialTheme.typography.displayMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    textAlign = TextAlign.Center
-                )
-                // Caret sits on the same baseline row as the typed glyphs.
-                Box(
-                    modifier = Modifier
-                        .height(4.dp)
-                        .padding(top = 8.dp)
-                        .alpha(caretAlpha)
-                        .fillMaxWidth(0.12f)
-                ) {
-                    Surface(color = MaterialTheme.colorScheme.primary) {
-                        Spacer(Modifier.height(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = steps.take(typedCount).joinToString(""),
+                        style = MaterialTheme.typography.displayMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        textAlign = TextAlign.Center
+                    )
+                    if (typedCount < steps.size) {
+                        Surface(
+                            modifier = Modifier
+                                .padding(start = 4.dp)
+                                .size(width = 2.dp, height = 38.dp)
+                                .alpha(caretAlpha),
+                            color = MaterialTheme.colorScheme.primary
+                        ) {}
                     }
                 }
                 Spacer(Modifier.height(20.dp))
@@ -308,7 +294,9 @@ class MainActivity : ComponentActivity() {
         var querying by remember { mutableStateOf(false) }
         var params by remember { mutableStateOf(SegmentationSettings.params(context)) }
         var cursorMode by remember { mutableStateOf(SegmentationSettings.cursorMode(context)) }
-        var showSettings by remember { mutableStateOf(false) }
+        var selectedTab by remember { mutableIntStateOf(0) }
+        var flashcards by remember { mutableStateOf(FlashcardStore.load(context)) }
+        var revealedFlashcardId by remember { mutableStateOf<String?>(null) }
         var library by remember { mutableStateOf(DictionaryManager.installed(context)) }
         var catalog by remember { mutableStateOf<DictionaryCatalogData?>(null) }
         var showDownload by remember { mutableStateOf(!DictionaryManager.hasAny(context)) }
@@ -322,8 +310,18 @@ class MainActivity : ComponentActivity() {
         // Shadow-index builds report their progress from a background loader;
         // clear the observer when this screen leaves the composition.
         DisposableEffect(Unit) {
-            DictionaryManager.setIndexProgressListener { indexProgress = it }
+            DictionaryManager.setIndexProgressListener { progress ->
+                if (progress == DictionaryManager.INDEX_READY) {
+                    dictVersion++
+                } else {
+                    indexProgress = progress.coerceAtLeast(0)
+                }
+            }
             onDispose { DictionaryManager.setIndexProgressListener(null) }
+        }
+        DisposableEffect(context) {
+            val stopObserving = FlashcardStore.observe(context) { flashcards = it }
+            onDispose { stopObserving() }
         }
 
         // Debounce typing, and re-run the query whenever the active dictionary
@@ -337,16 +335,21 @@ class MainActivity : ComponentActivity() {
             }
             delay(280L)
             querying = true
-            try {
-                outcome = DictionaryQuery.query(context, queryText, params)
+            val result = try {
+                DictionaryQuery.query(context, queryText, params).also { outcome = it }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
-                outcome = DictionaryQuery.Outcome(
+                DictionaryQuery.Outcome(
                     error = context.getString(R.string.search_query_failed)
-                )
+                ).also { outcome = it }
             } finally {
                 querying = false
+            }
+            val answer = FlashcardStore.answerFor(result, context)
+            if (answer != null) {
+                delay(700L)
+                flashcards = FlashcardStore.recordSearch(context, queryText, answer)
             }
         }
 
@@ -437,6 +440,28 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 )
+            },
+            bottomBar = {
+                NavigationBar {
+                    NavigationBarItem(
+                        selected = selectedTab == 0,
+                        onClick = { selectedTab = 0 },
+                        icon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                        label = { Text(stringResource(R.string.nav_search)) }
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 1,
+                        onClick = { selectedTab = 1 },
+                        icon = { Icon(Icons.Filled.Book, contentDescription = null) },
+                        label = { Text(stringResource(R.string.nav_flashcards)) }
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 2,
+                        onClick = { selectedTab = 2 },
+                        icon = { Icon(Icons.Filled.Tune, contentDescription = null) },
+                        label = { Text(stringResource(R.string.nav_settings)) }
+                    )
+                }
             }
         ) { padding ->
             Surface(
@@ -444,132 +469,57 @@ class MainActivity : ComponentActivity() {
                     .fillMaxSize()
                     .padding(padding)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = stringResource(R.string.app_tagline),
-                        style = MaterialTheme.typography.titleLarge,
-                        textAlign = TextAlign.Center
-                    )
-
-                    Spacer(Modifier.height(12.dp))
-
-                    StatusCard(status = status, importing = importing, indexProgress = indexProgress)
-
-                    Spacer(Modifier.height(12.dp))
-
-                    TapServiceCard(
-                        enabled = tapConnected,
-                        onOpenSettings = {
-                            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                        }
-                    )
-
-                    Spacer(Modifier.height(14.dp))
-
-                    DictionaryLibraryCard(
-                        library = library,
-                        onToggle = { id, on ->
-                            if (!on && library.count { it.enabled } == 1) {
-                                scope.launch {
-                                    snackbarHostState.showSnackbar(
-                                        context.getString(R.string.library_all_off)
-                                    )
-                                }
-                            } else {
-                                library = DictionaryManager.setEnabled(context, id, on)
-                                dictVersion++
-                            }
-                        },
-                        onRemove = { id ->
-                            library = DictionaryManager.remove(context, id)
-                            status = readStatus()
-                            dictVersion++
-                        },
-                        onDownloadMore = { showDownload = true },
-                        catalog = catalog
-                    )
-
-                    Spacer(Modifier.height(14.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                if (selectedTab == 0) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
                     ) {
-                        AnimatedContent(
-                            targetState = importing,
-                            transitionSpec = { expressiveFade(motion) },
-                            label = "import-button",
-                            modifier = Modifier.weight(1f)
-                        ) { busy ->
-                            if (busy) {
-                                Button(
-                                    onClick = {},
-                                    enabled = false,
-                                    shapes = ButtonDefaults.shapes(),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(56.dp)
-                                ) {
-                                    LoadingIndicator(modifier = Modifier.size(24.dp))
-                                }
-                            } else {
-                                FilledTonalButton(
-                                    onClick = { importLauncher.launch(arrayOf("*/*")) },
-                                    shapes = ButtonDefaults.shapes(),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(56.dp)
-                                ) {
-                                    Icon(Icons.Filled.ImportContacts, contentDescription = null)
-                                    Spacer(Modifier.size(8.dp))
-                                    Text(stringResource(R.string.import_dict))
-                                }
-                            }
-                        }
-                        OutlinedButton(
-                            onClick = exportLogs,
-                            enabled = !exporting && !importing,
-                            shapes = ButtonDefaults.shapes(),
+                        SearchField(
+                            text = queryText,
+                            onText = { queryText = it }
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        SearchResults(
+                            outcome = outcome,
+                            querying = querying,
+                            queryText = queryText,
+                            segmentKinds = outcome.segmentKinds,
+                            hasDictionary = library.any { it.enabled },
                             modifier = Modifier
                                 .weight(1f)
-                                .height(56.dp)
-                        ) {
-                            Text(stringResource(R.string.export_logs))
-                        }
+                                .fillMaxWidth()
+                        )
                     }
-
-                    Spacer(Modifier.height(16.dp))
-
-                    SearchField(
-                        text = queryText,
-                        onText = { queryText = it },
-                        direction = outcome.direction,
-                        settingsOpen = showSettings,
-                        onToggleSettings = { showSettings = !showSettings }
+                } else if (selectedTab == 1) {
+                    FlashcardsScreen(
+                        cards = flashcards,
+                        revealedCardId = revealedFlashcardId,
+                        onReveal = { revealedFlashcardId = it },
+                        onReview = { id, remembered ->
+                            flashcards = FlashcardStore.review(context, id, remembered)
+                            revealedFlashcardId = null
+                        },
+                        onRemove = { id ->
+                            flashcards = FlashcardStore.remove(context, id)
+                            revealedFlashcardId = null
+                        }
                     )
-
-                    AnimatedVisibility(
-                        visible = showSettings,
-                        enter = expandVertically(
-                            animationSpec = spring(
-                                dampingRatio = Spring.DampingRatioMediumBouncy,
-                                stiffness = Spring.StiffnessMedium,
-                                visibilityThreshold = IntSize.VisibilityThreshold
-                            )
-                        ) + fadeIn(animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec()),
-                        exit = shrinkVertically(
-                            animationSpec = spring(
-                                dampingRatio = Spring.DampingRatioNoBouncy,
-                                stiffness = Spring.StiffnessMedium,
-                                visibilityThreshold = IntSize.VisibilityThreshold
-                            )
-                        ) + fadeOut(animationSpec = MaterialTheme.motionScheme.fastEffectsSpec())
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
+                        StatusCard(status = status, importing = importing, indexProgress = indexProgress)
+                        TapServiceCard(
+                            enabled = tapConnected,
+                            onOpenSettings = {
+                                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                            }
+                        )
                         SegmentationPanel(
                             params = params,
                             cursorMode = cursorMode,
@@ -582,82 +532,129 @@ class MainActivity : ComponentActivity() {
                                 SegmentationSettings.setCursorMode(context, on)
                             }
                         )
-                    }
-
-                    Spacer(Modifier.height(6.dp))
-
-                    SearchResults(
-                        outcome = outcome,
-                        querying = querying,
-                        queryText = queryText,
-                        segmentKinds = outcome.segmentKinds,
-                        hasDictionary = library.any { it.enabled },
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                    )
-
-                    Text(
-                        text = stringResource(R.string.import_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 8.dp)
-                    )
-
-                    if (showLanguageDialog) {
-                        LanguageDialog(
-                            current = AppLocale.current(context),
-                            onSelect = { tag ->
-                                showLanguageDialog = false
-                                if (tag != AppLocale.current(context)) {
-                                    AppLocale.set(context, tag)
-                                    // attachBaseContext re-applies the tag on the
-                                    // new instance, so resources switch immediately.
-                                    context.recreate()
-                                }
-                            },
-                            onDismiss = { showLanguageDialog = false }
-                        )
-                    }
-
-                    if (showAbout) {
-                        AboutDialog(
-                            onDismiss = { showAbout = false },
-                            onOpenRepository = {
-                                try {
-                                    startActivity(
-                                        Intent(Intent.ACTION_VIEW, Uri.parse(REPOSITORY_URL))
-                                    )
-                                } catch (_: Exception) {
+                        DictionaryLibraryCard(
+                            library = library,
+                            onToggle = { id, on ->
+                                if (!on && library.count { it.enabled } == 1) {
                                     scope.launch {
                                         snackbarHostState.showSnackbar(
-                                            context.getString(R.string.about_open_failed)
+                                            context.getString(R.string.library_all_off)
                                         )
+                                    }
+                                } else {
+                                    library = DictionaryManager.setEnabled(context, id, on)
+                                    dictVersion++
+                                }
+                            },
+                            onRemove = { id ->
+                                library = DictionaryManager.remove(context, id)
+                                status = readStatus()
+                                dictVersion++
+                            },
+                            onDownloadMore = { showDownload = true },
+                            catalog = catalog
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            AnimatedContent(
+                                targetState = importing,
+                                transitionSpec = { expressiveFade(motion) },
+                                label = "import-button",
+                                modifier = Modifier.weight(1f)
+                            ) { busy ->
+                                if (busy) {
+                                    Button(
+                                        onClick = {},
+                                        enabled = false,
+                                        shapes = ButtonDefaults.shapes(),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(56.dp)
+                                    ) {
+                                        LoadingIndicator(modifier = Modifier.size(24.dp))
+                                    }
+                                } else {
+                                    FilledTonalButton(
+                                        onClick = { importLauncher.launch(arrayOf("*/*")) },
+                                        shapes = ButtonDefaults.shapes(),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(56.dp)
+                                    ) {
+                                        Icon(Icons.Filled.ImportContacts, contentDescription = null)
+                                        Spacer(Modifier.size(8.dp))
+                                        Text(stringResource(R.string.import_dict))
                                     }
                                 }
                             }
+                            OutlinedButton(
+                                onClick = exportLogs,
+                                enabled = !exporting && !importing,
+                                shapes = ButtonDefaults.shapes(),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(56.dp)
+                            ) {
+                                Text(stringResource(R.string.export_logs))
+                            }
+                        }
+                        Text(
+                            text = stringResource(R.string.import_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Start,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 8.dp)
                         )
                     }
-
-                    if (showDownload) {
-                        catalog?.let { cat ->
-                            DictionaryDownloadDialog(
-                                catalog = cat,
-                                installedIds = library.map { it.id }.toSet(),
-                                onDismiss = { showDownload = false },
-                                onInstalled = {
-                                    library = DictionaryManager.installed(context)
-                                    status = readStatus()
-                                    dictVersion++
-                                },
-                                onMessage = { msg ->
-                                    scope.launch { snackbarHostState.showSnackbar(msg) }
+                }
+                if (showLanguageDialog) {
+                    LanguageDialog(
+                        current = AppLocale.current(context),
+                        onSelect = { tag ->
+                            showLanguageDialog = false
+                            if (tag != AppLocale.current(context)) {
+                                AppLocale.set(context, tag)
+                                context.recreate()
+                            }
+                        },
+                        onDismiss = { showLanguageDialog = false }
+                    )
+                }
+                if (showAbout) {
+                    AboutDialog(
+                        onDismiss = { showAbout = false },
+                        onOpenRepository = {
+                            try {
+                                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(REPOSITORY_URL)))
+                            } catch (_: Exception) {
+                                scope.launch {
+                                    snackbarHostState.showSnackbar(
+                                        context.getString(R.string.about_open_failed)
+                                    )
                                 }
-                            )
+                            }
                         }
+                    )
+                }
+                if (showDownload) {
+                    catalog?.let { cat ->
+                        DictionaryDownloadDialog(
+                            catalog = cat,
+                            installedIds = library.map { it.id }.toSet(),
+                            onDismiss = { showDownload = false },
+                            onInstalled = {
+                                library = DictionaryManager.installed(context)
+                                status = readStatus()
+                                dictVersion++
+                            },
+                            onMessage = { msg ->
+                                scope.launch { snackbarHostState.showSnackbar(msg) }
+                            }
+                        )
                     }
                 }
             }
@@ -667,12 +664,8 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun SearchField(
         text: String,
-        onText: (String) -> Unit,
-        direction: DictionaryQuery.Direction,
-        settingsOpen: Boolean,
-        onToggleSettings: () -> Unit
+        onText: (String) -> Unit
     ) {
-        val motion = MaterialTheme.motionScheme
         OutlinedTextField(
             value = text,
             onValueChange = onText,
@@ -692,42 +685,11 @@ class MainActivity : ComponentActivity() {
             shape = MaterialTheme.shapes.extraLarge,
             modifier = Modifier.fillMaxWidth()
         )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            AnimatedContent(
-                targetState = direction,
-                transitionSpec = { expressiveFade(motion) },
-                label = "direction-chip"
-            ) { current ->
-                if (current != DictionaryQuery.Direction.NONE) {
-                    val label = if (current == DictionaryQuery.Direction.CHINESE) {
-                        stringResource(R.string.search_direction_chinese)
-                    } else {
-                        stringResource(R.string.search_direction_tibetan)
-                    }
-                    AssistChip(onClick = {}, label = { Text(label) })
-                }
-            }
-            AssistChip(
-                onClick = onToggleSettings,
-                label = {
-                    Text(
-                        if (settingsOpen) {
-                            stringResource(R.string.settings_hide)
-                        } else {
-                            stringResource(R.string.settings_title)
-                        }
-                    )
-                }
-            )
-        }
     }
 
     /**
      * Persistent controls for the syllable DAG. The same parameters are read by
-     * the PROCESS_TEXT entry and the accessibility word picker, so changing
+     * the PROCESS_TEXT entry and live cursor lookup, so changing
      * them here changes every way of consulting the dictionary.
      */
     @Composable
@@ -931,6 +893,134 @@ class MainActivity : ComponentActivity() {
                                     MaterialTheme.motionScheme.fastEffectsSpec()
                                 )
                             )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun FlashcardsScreen(
+        cards: List<Flashcard>,
+        revealedCardId: String?,
+        onReveal: (String) -> Unit,
+        onReview: (String, Boolean) -> Unit,
+        onRemove: (String) -> Unit
+    ) {
+        val now = System.currentTimeMillis()
+        val dueCards = cards.filter { it.dueAt <= now }.sortedBy { it.createdAt }
+        val current = dueCards.firstOrNull()
+        val revealed = current?.id == revealedCardId
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Text(
+                stringResource(R.string.flashcards_title),
+                style = MaterialTheme.typography.headlineMedium
+            )
+            Text(
+                stringResource(R.string.flashcards_progress, dueCards.size, cards.size),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            if (current == null) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                    )
+                ) {
+                    Column(Modifier.padding(20.dp)) {
+                        Text(
+                            stringResource(
+                                if (cards.isEmpty()) {
+                                    R.string.flashcards_empty
+                                } else {
+                                    R.string.flashcards_none_due
+                                }
+                            ),
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            stringResource(R.string.flashcards_auto_add_hint),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            } else {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                ) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(22.dp)
+                    ) {
+                        Text(
+                            stringResource(
+                                if (revealed) {
+                                    R.string.flashcard_back_label
+                                } else {
+                                    R.string.flashcard_front_label
+                                }
+                            ),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        Text(
+                            if (revealed) current.back else current.front,
+                            style = if (revealed) {
+                                MaterialTheme.typography.bodyLarge
+                            } else {
+                                MaterialTheme.typography.headlineMedium
+                            }
+                        )
+                        Spacer(Modifier.height(20.dp))
+                        if (revealed) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { onReview(current.id, false) },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(stringResource(R.string.flashcard_again))
+                                }
+                                FilledTonalButton(
+                                    onClick = { onReview(current.id, true) },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(stringResource(R.string.flashcard_remembered))
+                                }
+                            }
+                            TextButton(
+                                onClick = { onRemove(current.id) },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(stringResource(R.string.flashcard_remove))
+                            }
+                        } else {
+                            FilledTonalButton(
+                                onClick = { onReveal(current.id) },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(stringResource(R.string.flashcard_show_answer))
+                            }
                         }
                     }
                 }
@@ -1155,4 +1245,5 @@ class MainActivity : ComponentActivity() {
             getString(R.string.status_active, enabled.joinToString(" + ") { it.label })
         }
     }
+
 }

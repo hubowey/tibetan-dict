@@ -4,7 +4,7 @@ import android.content.Context
 
 /**
  * User-tunable segmentation parameters, persisted once and shared by every
- * entry point (in-app search, PROCESS_TEXT, screen word picker). Without a
+ * entry point (in-app search, PROCESS_TEXT, live cursor lookup). Without a
  * single store, the in-app toggle had no effect on the other two entries.
  */
 object SegmentationSettings {
@@ -56,7 +56,7 @@ object SegmentationSettings {
             .apply()
     }
 
-    /** Live lookup follows the text caret; hotzone picking stays as fallback. */
+    /** Live lookup follows the text caret. */
     fun cursorMode(context: Context): Boolean =
         prefs(context).getBoolean(KEY_CURSOR_MODE, true)
 
