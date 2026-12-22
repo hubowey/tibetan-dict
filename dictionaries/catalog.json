@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "base_url": "https://raw.githubusercontent.com/hubowey/tibetan-dict/master/dictionaries/",
   "dictionaries": [
     {
@@ -11,6 +11,86 @@
       "size": 8391609,
       "sha256": "d1eef325f73d87570d13be15381d4db57465a37abe857c2d4cefb896772462ef",
       "entries": 78608
+    },
+    {
+      "id": "rangjung-yeshe",
+      "name": "Rangjung Yeshe 藏英词典",
+      "name_en": "Rangjung Yeshe Tibetan-English Dictionary",
+      "file": "rangjung-yeshe.mdx",
+      "format": "mdx",
+      "size": 9009052,
+      "sha256": "ab36be02975d9b6bb120cf170361f374ab60ac605a88c33608e50da7fa7829ec",
+      "entries": 275270
+    },
+    {
+      "id": "monlam-tibetan-english",
+      "name": "Monlam 藏英词典",
+      "name_en": "Monlam Tibetan-English Dictionary",
+      "file": "monlam-tibetan-english.mdx",
+      "format": "mdx",
+      "size": 2462696,
+      "sha256": "19af4ac46d286c2a51d53cb1316be3ff2cbd904cae14d68bb8eb39b2d099a9f9",
+      "entries": 88988
+    },
+    {
+      "id": "monlam-tibetan-tibetan",
+      "name": "Monlam 藏藏词典",
+      "name_en": "Monlam Tibetan-Tibetan Dictionary",
+      "file": "monlam-tibetan-tibetan.mdx",
+      "format": "mdx",
+      "size": 3426333,
+      "sha256": "379a277ad6c09dda7b7a9fee11889e8699bc4bca52a7f798add800a55bfefa08",
+      "entries": 56288
+    },
+    {
+      "id": "geshe-chodrak-tibetan",
+      "name": "格西曲扎藏文辞典",
+      "name_en": "Geshe Chodrak Tibetan Dictionary",
+      "file": "geshe-chodrak-tibetan.mdx",
+      "format": "mdx",
+      "size": 1258281,
+      "sha256": "64be5007772481849b12a21fbaeb484170a0fd460d58d544c0f4398270701740",
+      "entries": 25363
+    },
+    {
+      "id": "dongkar-tibetan-studies",
+      "name": "东嘎藏学大辞典",
+      "name_en": "Dongkar Tibetan Studies Dictionary",
+      "file": "dongkar-tibetan-studies.mdx",
+      "format": "mdx",
+      "size": 3604414,
+      "sha256": "10f5c40403a32bb20711abaed02a0a52bca0e787ba9371da675e32481ab974e4",
+      "entries": 12165
+    },
+    {
+      "id": "new-tibetan-dictionary",
+      "name": "新编藏文字典",
+      "name_en": "New Tibetan Dictionary",
+      "file": "new-tibetan-dictionary.mdx",
+      "format": "mdx",
+      "size": 681866,
+      "sha256": "e1f6492cccea96d69e6661c61016fadd646eebfb4a1e9c369861c39b390e5550",
+      "entries": 6954
+    },
+    {
+      "id": "dzongkha-dictionary",
+      "name": "宗喀语词典",
+      "name_en": "Dzongkha Dictionary",
+      "file": "dzongkha-dictionary.mdx",
+      "format": "mdx",
+      "size": 1317059,
+      "sha256": "656abd458450b64faea5530893b75b2a1f00df9e9aa78ea21755a2c1726e7d51",
+      "entries": 23038
+    },
+    {
+      "id": "ddc-dzongkha-english",
+      "name": "DDC 宗喀语—英语词典",
+      "name_en": "DDC Dzongkha-English Dictionary",
+      "file": "ddc-dzongkha-english.mdx",
+      "format": "mdx",
+      "size": 334111,
+      "sha256": "94bd60de663b47fdae58372a53c566b3131b8359876a694110df4bf114394c76",
+      "entries": 11439
     }
   ]
 }
