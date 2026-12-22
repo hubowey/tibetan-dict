@@ -5,6 +5,7 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -13,18 +14,21 @@ import android.widget.TextView
 /**
  * Small, non-fullscreen result card for live caret lookups. It never dims the
  * screen and does not take focus, so typing in the underlying app continues
- * uninterrupted. Each update restarts a short auto-hide timer.
+ * uninterrupted. Each update restarts the auto-hide timer, whose length comes
+ * from the user setting, and touching the card pauses that timer.
  */
 class TapPopupCard(
     context: Context,
     palette: TapPalette,
     title: String,
+    private val autoHideMs: () -> Long,
     private val onClose: () -> Unit
 ) : FrameLayout(context) {
 
     private val density = resources.displayMetrics.density
     private val handler = Handler(Looper.getMainLooper())
     private val autoHide = Runnable { onClose() }
+    private var touching = false
     private val bodyView: TextView
 
     init {
@@ -93,16 +97,38 @@ class TapPopupCard(
 
     fun setBody(text: String) {
         bodyView.text = text
+        restartAutoHide()
+    }
+
+    /** 0 ms from the setting means "keep open": no timer is scheduled at all. */
+    private fun restartAutoHide() {
         handler.removeCallbacks(autoHide)
-        handler.postDelayed(autoHide, AUTO_HIDE_MS)
+        if (touching) return
+        val delay = autoHideMs()
+        if (delay > 0L) handler.postDelayed(autoHide, delay)
+    }
+
+    /**
+     * Observes touches without consuming them, so scrolling and the close
+     * button keep working. A card that hides itself while the reader is
+     * scrolling is unreadable, hence the pause until the finger lifts.
+     */
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                touching = true
+                handler.removeCallbacks(autoHide)
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                touching = false
+                restartAutoHide()
+            }
+        }
+        return false
     }
 
     override fun onDetachedFromWindow() {
         handler.removeCallbacks(autoHide)
         super.onDetachedFromWindow()
-    }
-
-    private companion object {
-        const val AUTO_HIDE_MS = 5000L
     }
 }

@@ -65,6 +65,10 @@
     <string name="settings_max_syllables">Maximum word length: %1$d syllables</string>
     <string name="settings_cursor_mode">Live cursor lookup</string>
     <string name="settings_cursor_hint">Show a definition when the cursor rests on a Tibetan phrase in another app</string>
+    <string name="settings_popup_timeout">Definition popup duration</string>
+    <string name="settings_popup_hint">How long the card stays on screen. Touching the card pauses the countdown.</string>
+    <string name="settings_popup_seconds">%1$d s</string>
+    <string name="settings_popup_sticky">Keep open</string>
 
     <string name="tap_cursor_title">Cursor lookup</string>
     <string name="tap_cursor_empty">No Tibetan phrase at the cursor</string>

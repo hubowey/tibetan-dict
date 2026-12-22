@@ -25,6 +25,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -55,6 +56,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -310,6 +312,7 @@ class MainActivity : ComponentActivity() {
         var querying by remember { mutableStateOf(false) }
         var params by remember { mutableStateOf(SegmentationSettings.params(context)) }
         var cursorMode by remember { mutableStateOf(SegmentationSettings.cursorMode(context)) }
+        var popupSeconds by remember { mutableStateOf(SegmentationSettings.popupSeconds(context)) }
         var selectedTab by remember { mutableIntStateOf(0) }
         var flashcards by remember { mutableStateOf<List<Flashcard>>(emptyList()) }
         var autoRecord by remember { mutableStateOf(FlashcardStore.autoRecordEnabled(context)) }
@@ -573,6 +576,7 @@ class MainActivity : ComponentActivity() {
                         SegmentationPanel(
                             params = params,
                             cursorMode = cursorMode,
+                            popupSeconds = popupSeconds,
                             onParams = { next ->
                                 params = next
                                 SegmentationSettings.save(context, next)
@@ -580,6 +584,10 @@ class MainActivity : ComponentActivity() {
                             onCursorMode = { on ->
                                 cursorMode = on
                                 SegmentationSettings.setCursorMode(context, on)
+                            },
+                            onPopupSeconds = { seconds ->
+                                popupSeconds = seconds
+                                SegmentationSettings.setPopupSeconds(context, seconds)
                             }
                         )
                         DictionaryLibraryCard(
@@ -746,9 +754,15 @@ class MainActivity : ComponentActivity() {
     private fun SegmentationPanel(
         params: TibetanSegmenter.Params,
         cursorMode: Boolean,
+        popupSeconds: Int,
         onParams: (TibetanSegmenter.Params) -> Unit,
-        onCursorMode: (Boolean) -> Unit
+        onCursorMode: (Boolean) -> Unit,
+        onPopupSeconds: (Int) -> Unit
     ) {
+        val options = remember {
+            (SegmentationSettings.MIN_POPUP_SECONDS..SegmentationSettings.MAX_POPUP_SECONDS)
+                .toList() + SegmentationSettings.POPUP_STICKY
+        }
         Card(
             modifier = Modifier
                 .fillMaxWidth()
@@ -787,6 +801,44 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                     Switch(checked = cursorMode, onCheckedChange = onCursorMode)
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    stringResource(R.string.settings_popup_timeout),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
+                    stringResource(R.string.settings_popup_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(4.dp))
+                // Five labels do not fit one screen width on every phone, and a
+                // squeezed row of chips is worse than a scrollable one.
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    options.forEach { seconds ->
+                        FilterChip(
+                            selected = popupSeconds == seconds,
+                            onClick = { onPopupSeconds(seconds) },
+                            label = {
+                                Text(
+                                    if (seconds == SegmentationSettings.POPUP_STICKY) {
+                                        stringResource(R.string.settings_popup_sticky)
+                                    } else {
+                                        stringResource(
+                                            R.string.settings_popup_seconds,
+                                            seconds
+                                        )
+                                    }
+                                )
+                            }
+                        )
+                    }
                 }
             }
         }

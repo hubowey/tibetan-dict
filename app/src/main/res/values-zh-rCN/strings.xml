@@ -65,6 +65,10 @@
     <string name="settings_max_syllables">最大词长：%1$d 个音节</string>
     <string name="settings_cursor_mode">光标实时取词</string>
     <string name="settings_cursor_hint">在其他应用中将光标停在藏文词组上时自动显示释义</string>
+    <string name="settings_popup_timeout">查词浮窗停留时长</string>
+    <string name="settings_popup_hint">浮窗在屏幕上停留多久；手指按住浮窗时暂停计时</string>
+    <string name="settings_popup_seconds">%1$d 秒</string>
+    <string name="settings_popup_sticky">常驻</string>
 
     <string name="tap_cursor_title">光标取词</string>
     <string name="tap_cursor_empty">光标处未识别到藏文词组</string>

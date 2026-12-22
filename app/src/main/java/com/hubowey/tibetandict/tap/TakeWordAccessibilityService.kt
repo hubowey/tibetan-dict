@@ -192,6 +192,10 @@ class TakeWordAccessibilityService : AccessibilityService() {
                 this,
                 palette,
                 getString(R.string.tap_cursor_title),
+                autoHideMs = {
+                    SegmentationSettings.popupSeconds(this@TakeWordAccessibilityService) *
+                        1000L
+                },
                 onClose = { removePopup() }
             )
             try {
