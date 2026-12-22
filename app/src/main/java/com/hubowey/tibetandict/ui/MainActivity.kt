@@ -226,14 +226,17 @@ class MainActivity : ComponentActivity() {
             entered = true
             // A short beat before the first keystroke, then one glyph per beat.
             // Syllable boundaries (tsheg / shad) get a longer beat, the way a
-            // person typing Tibetan pauses between syllables.
-            delay(320L)
+            // person typing Tibetan pauses between syllables. The pace sits
+            // between the two earlier attempts: 115ms per syllable read as "no
+            // animation at all", 165ms per glyph felt sluggish, so this is
+            // ~70ms per glyph with the title fully typed in under two seconds.
+            delay(120L)
             for (i in 1..steps.size) {
                 typedCount = i
                 val last = steps[i - 1].lastOrNull()
-                delay(if (last == '\u0f0b' || last == '\u0f0d') 260L else 165L)
+                delay(if (last == '\u0f0b' || last == '\u0f0d') 115L else 70L)
             }
-            delay(950L)
+            delay(450L)
             onFinished()
         }
 

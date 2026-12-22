@@ -13,32 +13,65 @@ import kotlin.math.min
  * imported dictionary.
  *
  * MDX indexes headwords only, so without this the Chinese reverse lookup can
- * only scan the first 2000 articles. This index stores just the plain Chinese
- * text of every sense plus a bigram copy - never the dictionary data itself -
- * and turns both the MDX and the SQLite backend into one FTS5 query path.
+ * only scan a small fraction of the articles. This index stores just the
+ * Chinese text of every sense plus a bigram copy - never the dictionary data
+ * itself - and turns both the MDX and the SQLite backend into one FTS5 query
+ * path.
+ *
+ * Version 2 indexes the individual gloss units of a sense (joined by
+ * [GLOSS_SEPARATOR]) instead of the whole sense paragraph. That is what makes a
+ * Chinese query land on the right Tibetan headword: for 水 the 2296 senses that
+ * merely mention water anywhere in their text are no longer treated the same as
+ * the 62 whose gloss unit is exactly 水. Hits are ranked by how the query met
+ * the gloss - unit equals query, gloss contains query, only an example contains
+ * it - and ties are broken by gloss length, so the most specific headword wins.
  *
  * The bigram column works around a real limitation: platform SQLite cannot
  * register custom FTS5 tokenizers, and unicode61 keeps a run of consecutive
  * CJK characters in a single token, so a trailing or middle character of a
- * token cannot be matched by a prefix query. Splitting the text
- * into space-separated bigrams at build time makes every two-character window
- * a normal token, with no runtime dependency and no native library.
+ * token cannot be matched by a prefix query. Splitting the text into
+ * space-separated bigrams at build time makes every two-character window a
+ * normal token, with no runtime dependency and no native library.
  */
 object ChineseIndex {
 
     private const val TAG = "ChineseIndex"
     private const val BATCH = 5000
-    private const val SCHEMA_VERSION = "1"
+    private const val SCHEMA_VERSION = "2"
+
+    /** Separator that keeps the individual gloss units of one sense apart. */
+    private const val GLOSS_SEPARATOR = "|"
+
+    /** Longest gloss unit kept in the index; longer ones are truncated. */
+    private const val MAX_GLOSS_CHARS = 40
+
+    /** Most gloss units taken from one sense. */
+    private const val MAX_GLOSS_UNITS = 10
 
     data class Stats(val senses: Int, val elapsedMs: Long)
 
-    /** A reverse-lookup hit plus a short excerpt of the matching definition. */
+    /** A reverse-lookup hit plus the gloss unit that made it match. */
     data class Hit(val headword: String, val snippet: String)
 
     private data class Reader(val db: SQLiteDatabase, val fts: Boolean)
 
     /** One read handle per dictionary, so toggling a dictionary never rebuilds another's index. */
     private val readers = HashMap<String, Reader>()
+
+    // Structure, not meaning: 〔名〕 ❶ (1) ① and HTML/CSS leftovers.
+    private val BRACKET_MARKER = Regex("[〔【\\[][^〕】\\]]{1,8}[〕】\\]]")
+    private val ENUM_MARKER = Regex("[❶-❿⓫-⓿①-⑳]")
+    private val NUMBER_MARKER = Regex("[（(]\\s*[0-9]+\\s*[)）]")
+    private val TIBETAN = Regex("[\\u0F00-\\u0FFF]+")
+    private val SOURCE_NOTE = Regex("[（(][^）)]{0,24}《[^》]{0,24}》[^）)]{0,24}[）)]")
+    private val HTML_TAG = Regex("<[^>]+>")
+    private val CSS_BLOCK = Regex("p\\{[^}]*}")
+    private val SPACES = Regex("\\s+")
+
+    /** Single characters that are structural glue inside a definition. */
+    private val NOISE_UNITS = setOf(
+        "如", "例", "例如", "比如", "即", "等", "也", "又", "见", "同", "及", "或", "其", "此", "之", "与"
+    )
 
     /** Sanitize an id used as part of a file name. */
     private fun fileName(id: String, suffix: String = ""): String =
@@ -69,6 +102,7 @@ object ChineseIndex {
         }
 
         var count = 0
+        var rows = 0
         var ftsReady = false
         val db = SQLiteDatabase.openOrCreateDatabase(build.absolutePath, null)
         try {
@@ -78,6 +112,9 @@ object ChineseIndex {
                 """CREATE TABLE zh(
                        id INTEGER PRIMARY KEY,
                        headword TEXT NOT NULL,
+                       sense INTEGER NOT NULL,
+                       gloss TEXT NOT NULL,
+                       gloss_bi TEXT NOT NULL,
                        plain TEXT NOT NULL,
                        plain_bi TEXT NOT NULL)"""
             )
@@ -85,7 +122,7 @@ object ChineseIndex {
             try {
                 db.execSQL(
                     """CREATE VIRTUAL TABLE zh_fts USING fts5(
-                           plain, plain_bi,
+                           gloss, gloss_bi, plain_bi,
                            content='zh', content_rowid='id',
                            tokenize='unicode61')"""
                 )
@@ -97,31 +134,37 @@ object ChineseIndex {
             db.beginTransaction()
             try {
                 val insert = db.compileStatement(
-                    "INSERT INTO zh(id, headword, plain, plain_bi) VALUES(?,?,?,?)"
+                    "INSERT INTO zh(id, headword, sense, gloss, gloss_bi, plain, plain_bi)" +
+                        " VALUES(?,?,?,?,?,?,?)"
                 )
-                var id = 1L
+                var rowId = 1L
                 forEachSense(source) { headword, plain ->
-                    if (plain.isNotEmpty()) {
+                    val gloss = glossUnits(plain)
+                    if (gloss.isNotEmpty()) {
                         insert.clearBindings()
-                        insert.bindLong(1, id++)
+                        insert.bindLong(1, rowId++)
                         insert.bindString(2, headword)
-                        insert.bindString(3, plain)
-                        insert.bindString(4, bigrams(plain))
+                        insert.bindLong(3, count)
+                        insert.bindString(4, gloss)
+                        insert.bindString(5, bigrams(gloss))
+                        insert.bindString(6, plain)
+                        insert.bindString(7, bigrams(plain))
                         insert.executeInsert()
-                        count++
-                        if (count % BATCH == 0) {
-                            onProgress(count)
-                            db.setTransactionSuccessful()
-                            db.endTransaction()
-                            db.beginTransaction()
-                        }
+                        rows++
+                    }
+                    count++
+                    if (count % BATCH == 0) {
+                        onProgress(count)
+                        db.setTransactionSuccessful()
+                        db.endTransaction()
+                        db.beginTransaction()
                     }
                 }
                 db.setTransactionSuccessful()
             } finally {
                 if (db.inTransaction()) db.endTransaction()
             }
-            if (count == 0) throw IOException("No Chinese senses to index")
+            if (rows == 0) throw IOException("No Chinese senses to index")
 
             // External-content tables are populated from zh in one pass.
             if (ftsReady) {
@@ -150,6 +193,70 @@ object ChineseIndex {
         return Stats(count, System.currentTimeMillis() - started)
     }
 
+    /**
+     * Extract the gloss units of one sense, joined by [GLOSS_SEPARATOR].
+     *
+     * A sense reads like
+     * `།ཆུ། 名词。(1 ) རླན་ཞིང་གཤེར་བ། 水。湿润为性者 ; ཁྲོན་ཆུ། 井水。`
+     * so splitting on Chinese punctuation and stripping the Tibetan/structural
+     * noise leaves the units 名词 / 水 / 湿润为性者 / 井水. Keeping the units
+     * rather than the paragraph is what lets a query tell an actual definition
+     * from a mention inside an example.
+     */
+    private fun glossUnits(plain: String): String {
+        val text = stripMarkup(plain)
+        if (text.isBlank()) return ""
+        val out = LinkedHashSet<String>()
+        for (chunk in splitChunks(text)) {
+            val unit = cleanUnit(chunk)
+            if (unit.isEmpty() || unit in NOISE_UNITS) continue
+            out.add(unit)
+            if (out.size >= MAX_GLOSS_UNITS) break
+        }
+        return out.joinToString(GLOSS_SEPARATOR)
+    }
+
+    private fun stripMarkup(plain: String): String {
+        var text = HTML_TAG.replace(plain, " ")
+        text = CSS_BLOCK.replace(text, " ")
+        return text.trim()
+    }
+
+    /** Split a sense on the punctuation that separates glosses and examples. */
+    private fun splitChunks(text: String): List<String> {
+        val out = ArrayList<String>()
+        var start = 0
+        for (i in text.indices) {
+            val c = text[i]
+            val cut = c == '\n' || c == '。' || c == '；' || c == ';' || c == '，' || c == ',' ||
+                c == '、' || c == '：' || c == ':' || c == '！' || c == '？' || c == '|'
+            if (cut) {
+                if (i > start) out.add(text.substring(start, i))
+                start = i + 1
+            }
+        }
+        if (start < text.length) out.add(text.substring(start))
+        return out
+    }
+
+    /** Turn one raw chunk into a clean Chinese gloss unit (empty when worthless). */
+    private fun cleanUnit(chunk: String): String {
+        if (chunk.isBlank()) return ""
+        var s = BRACKET_MARKER.replace(chunk, " ")
+        s = ENUM_MARKER.replace(s, " ")
+        s = NUMBER_MARKER.replace(s, " ")
+        s = SOURCE_NOTE.replace(s, " ")
+        // Examples carry the Tibetan phrase they illustrate; the Chinese
+        // remainder ("井水") is still a useful unit, so keep it and drop only
+        // the Tibetan itself.
+        s = TIBETAN.replace(s, " ")
+        s = SPACES.replace(s, " ").trim()
+        s = s.trim('。', '；', ';', '，', ',', '、', '：', ':', '(', ')', '（', '）', '《', '》', '“', '”', '"')
+        if (s.length == 1 && s in NOISE_UNITS) return ""
+        if (s.length > MAX_GLOSS_CHARS) s = s.substring(0, MAX_GLOSS_CHARS)
+        return s
+    }
+
     /** Stream every plain sense once, using the fastest path per backend. */
     private fun forEachSense(
         source: DictionarySource,
@@ -172,10 +279,8 @@ object ChineseIndex {
 
     /**
      * Merge results from the indexes of all enabled dictionaries. Each index
-     * uses tiered recall (exact phrase, prefix, bigram phrase/prefix, LIKE) with
-     * bm25 weighting the plain column above the bigram column. Deduplicates by
-     * headword so the first (highest priority) dictionary wins, and never
-     * exceeds [limit].
+     * ranks hits by gloss quality (see [lookupOne]). Deduplicates by headword so
+     * the first (highest priority) dictionary wins, and never exceeds [limit].
      */
     fun lookup(
         context: Context,
@@ -202,47 +307,47 @@ object ChineseIndex {
 
     private fun lookupOne(reader: Reader, query: String, limit: Int): Map<String, String> {
         val out = linkedMapOf<String, String>()
+        val single = query.length == 1 && isHan(query[0])
+        // One CJK character is usually the second half of a token ("井水" ->
+        // 水), which FTS5 cannot express, so half the budget goes to LIKE.
+        val ftsBudget = if (single) limit / 2 else limit
+        val unit = "%$GLOSS_SEPARATOR${escapeLike(query)}$GLOSS_SEPARATOR%"
+        val contains = "%${escapeLike(query)}%"
+        // Position of the matching unit inside gloss: the first unit is the
+        // primary sense, so "月" puts ཟླ་བ (月 | 月亮 | 月 份) ahead of an entry
+        // that only lists 月 as its fifth gloss.
+        val unitAt = "$GLOSS_SEPARATOR$query$GLOSS_SEPARATOR"
 
         if (reader.fts) {
-            // A single CJK character can be the second character of a token,
-            // which no FTS5 prefix expression can express.
-            // Reserve half of the budget for the LIKE substring tier so those
-            // hits are not crowded out by ranked FTS5 results.
-            val singleChar = query.length == 1 && isHan(query[0])
-            val ftsBudget = if (singleChar) limit / 2 else limit
-            val sql = """SELECT z.headword, z.plain FROM zh_fts f
-                         JOIN zh z ON z.rowid=f.rowid
+            val sql = """SELECT z.headword, z.gloss,
+                            CASE
+                                WHEN '$GLOSS_SEPARATOR' || z.gloss ||
+                                     '$GLOSS_SEPARATOR' LIKE ? ESCAPE '\' THEN 0
+                                WHEN z.gloss LIKE ? ESCAPE '\' THEN 1
+                                WHEN z.plain LIKE ? ESCAPE '\' THEN 2
+                                ELSE 3
+                            END AS tier,
+                            INSTR('$GLOSS_SEPARATOR' || z.gloss ||
+                                  '$GLOSS_SEPARATOR', ?) AS pos
+                         FROM zh_fts f JOIN zh z ON z.id=f.rowid
                          WHERE zh_fts MATCH ?
-                         ORDER BY bm25(zh_fts, 10.0, 1.0)"""
-            val phrase = escapeFts(query)
-            val bi = bigrams(query)
-            // A quoted FTS5 phrase cannot take a trailing '*', so the old
-            // "\"phrase\"*" expression always failed and the prefix tier never
-            // returned anything. Use a bareword prefix token instead.
-            val expressions = mutableListOf(phrase)
-            prefixToken(query)?.let { expressions.add(it) }
-            // A single character matches bigrams starting with it, which needs
-            // a bareword prefix (an FTS5 quoted phrase cannot take a trailing
-            // '*'). Longer input matches its bigram sequence as one phrase.
-            expressions.add(
-                if (bi == query && query.length == 1 && isHan(query[0])) {
-                    "plain_bi : $query*"
-                } else {
-                    "plain_bi : ${escapeFts(bi)}"
-                }
-            )
-            for (expr in expressions) {
+                         ORDER BY tier, pos, LENGTH(z.headword), LENGTH(z.gloss)
+                         LIMIT ?"""
+            for (expr in expressionsFor(query, single)) {
                 if (out.size >= ftsBudget) break
                 val c = try {
-                    reader.db.rawQuery(sql, arrayOf(expr))
+                    reader.db.rawQuery(
+                        sql,
+                        arrayOf(unit, contains, contains, unitAt, expr, (limit * 6).toString())
+                    )
                 } catch (t: Throwable) {
                     Log.w(TAG, "FTS5 expression failed: $expr", t)
                     continue
                 }
                 c.use {
                     while (it.moveToNext() && out.size < ftsBudget) {
-                        val hw = it.getString(0)
-                        if (!out.containsKey(hw)) out[hw] = snippet(it.getString(1), query)
+                        val hw = it.getString(0) ?: continue
+                        if (!out.containsKey(hw)) out[hw] = snippet(it.getString(1) ?: "", query)
                     }
                 }
             }
@@ -252,23 +357,53 @@ object ChineseIndex {
         // characters FTS5 token boundaries cannot express.
         if (out.size < limit) {
             val remaining = limit - out.size
+            val sql = """SELECT z.headword, z.gloss,
+                            CASE
+                                WHEN '$GLOSS_SEPARATOR' || z.gloss ||
+                                     '$GLOSS_SEPARATOR' LIKE ? ESCAPE '\' THEN 0
+                                WHEN z.gloss LIKE ? ESCAPE '\' THEN 1
+                                ELSE 2
+                            END AS tier,
+                            INSTR('$GLOSS_SEPARATOR' || z.gloss ||
+                                  '$GLOSS_SEPARATOR', ?) AS pos
+                         FROM zh z
+                         WHERE z.gloss LIKE ? ESCAPE '\' OR z.plain LIKE ? ESCAPE '\'
+                         ORDER BY tier, pos, LENGTH(z.headword), LENGTH(z.gloss)
+                         LIMIT ?"""
             val c = try {
                 reader.db.rawQuery(
-                    """SELECT headword, MIN(plain) FROM zh
-                       WHERE plain LIKE ? ESCAPE '\'
-                       GROUP BY headword
-                       ORDER BY MIN(CASE WHEN plain = ? THEN 0 ELSE 1 END), MIN(LENGTH(plain))
-                       LIMIT $remaining""",
-                    arrayOf("%${escapeLike(query)}%", query)
+                    sql,
+                    arrayOf(unit, contains, contains, unitAt, contains, remaining.toString())
                 )
             } catch (_: Throwable) {
                 null
             }
             c?.use {
                 while (it.moveToNext()) {
-                    val hw = it.getString(0)
-                    if (!out.containsKey(hw)) out[hw] = snippet(it.getString(1), query)
+                    val hw = it.getString(0) ?: continue
+                    if (!out.containsKey(hw)) out[hw] = snippet(it.getString(1) ?: "", query)
                 }
+            }
+        }
+        return out
+    }
+
+    /**
+     * FTS5 expressions, best first. A quoted FTS5 phrase cannot take a trailing
+     * '*', so prefix tiers use bareword tokens.
+     */
+    private fun expressionsFor(query: String, single: Boolean): List<String> {
+        val out = mutableListOf<String>()
+        out.add("gloss : " + escapeFts(query))
+        val bi = bigrams(query)
+        if (single && bi.isNotEmpty()) {
+            out.add("gloss_bi : $bi*")
+            out.add("plain_bi : $bi*")
+        } else {
+            prefixToken(query)?.let { out.add("gloss : $it") }
+            if (bi.isNotEmpty()) {
+                out.add("gloss_bi : " + escapeFts(bi))
+                out.add("plain_bi : " + escapeFts(bi))
             }
         }
         return out
@@ -281,6 +416,19 @@ object ChineseIndex {
         return@synchronized try {
             val db = SQLiteDatabase.openDatabase(p, null, SQLiteDatabase.OPEN_READONLY)
             try {
+                // An index written by an older build has a different layout;
+                // treat it as missing so the caller rebuilds instead of failing
+                // every query with a SQL error.
+                val version = try {
+                    db.rawQuery("SELECT value FROM meta WHERE key='schema_version'", null)
+                        .use { if (it.moveToFirst()) it.getString(0) else null }
+                } catch (_: Throwable) {
+                    null
+                }
+                if (version != SCHEMA_VERSION) {
+                    db.close()
+                    return@synchronized null
+                }
                 val hasRows = db.rawQuery("SELECT 1 FROM zh LIMIT 1", null)
                     .use { it.moveToFirst() }
                 if (!hasRows) {
@@ -360,14 +508,15 @@ object ChineseIndex {
         .replace("%", "\\%")
         .replace("_", "\\_")
 
-    /** Short excerpt around the first occurrence, for the result card. */
-    private fun snippet(plain: String, query: String): String {
-        val at = plain.indexOf(query)
-        if (at < 0) return plain.take(120)
-        val start = max(0, at - 24)
-        val end = min(plain.length, at + query.length + 60)
+    /** Short excerpt of the matching gloss unit, for the result card. */
+    private fun snippet(gloss: String, query: String): String {
+        val at = gloss.indexOf(query)
+        if (at < 0) return gloss.take(120).replace(GLOSS_SEPARATOR, "；")
+        val start = max(0, at - 12)
+        val end = min(gloss.length, at + query.length + 36)
         val prefix = if (start > 0) "…" else ""
-        val suffix = if (end < plain.length) "…" else ""
-        return prefix + plain.substring(start, end).trim() + suffix
+        val suffix = if (end < gloss.length) "…" else ""
+        val body = gloss.substring(start, end).trim().replace(GLOSS_SEPARATOR, "；")
+        return prefix + body + suffix
     }
 }
