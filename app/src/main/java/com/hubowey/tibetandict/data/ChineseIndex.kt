@@ -33,6 +33,15 @@ import kotlin.math.min
  * space-separated bigrams at build time makes every two-character window a
  * normal token, with no runtime dependency and no native library.
  */
+/**
+ * CSS rule left over after the HTML strip, e.g. `p{color:#000}`.
+ *
+ * Kept top-level so the JVM tests can compile-check it without loading
+ * [ChineseIndex]; an invalid pattern in the object initialiser is what broke
+ * the app.
+ */
+internal const val CSS_BLOCK_PATTERN = "p\\{[^}]*\\}"
+
 object ChineseIndex {
 
     private const val TAG = "ChineseIndex"
@@ -98,14 +107,34 @@ object ChineseIndex {
     }
 
     // Structure, not meaning: 〔名〕 ❶ (1) ① and HTML/CSS leftovers.
-    private val BRACKET_MARKER = Regex("[〔【\\[][^〕】\\]]{1,8}[〕】\\]]")
-    private val ENUM_MARKER = Regex("[❶-❿⓫-⓿①-⑳]")
-    private val NUMBER_MARKER = Regex("[（(]\\s*[0-9]+\\s*[)）]")
-    private val TIBETAN = Regex("[\\u0F00-\\u0FFF]+")
-    private val SOURCE_NOTE = Regex("[（(][^）)]{0,24}《[^》]{0,24}》[^）)]{0,24}[）)]")
-    private val HTML_TAG = Regex("<[^>]+>")
-    private val CSS_BLOCK = Regex("p\\{[^}]*}")
-    private val SPACES = Regex("\\s+")
+    private val BRACKET_MARKER = safeRegex("[〔【\\[][^〕】\\]]{1,8}[〕】\\]]")
+    private val ENUM_MARKER = safeRegex("[❶-❿⓫-⓿①-⑳]")
+    private val NUMBER_MARKER = safeRegex("[（(]\\s*[0-9]+\\s*[)）]")
+    private val TIBETAN = safeRegex("[\\u0F00-\\u0FFF]+")
+    private val SOURCE_NOTE = safeRegex("[（(][^）)]{0,24}《[^》]{0,24}》[^）)]{0,24}[）)]")
+    private val HTML_TAG = safeRegex("<[^>]+>")
+    private val CSS_BLOCK = safeRegex(CSS_BLOCK_PATTERN)
+    private val SPACES = safeRegex("\\s+")
+
+    /** Characters that may not appear in a generated index file name. */
+    private val UNSAFE_ID = safeRegex("[^A-Za-z0-9_-]")
+
+    /**
+     * Compiles one of the pre-built patterns above.
+     *
+     * A malformed pattern must never escape from here. These fields run inside
+     * the class initialiser, so one PatternSyntaxException used to abort the
+     * whole object with ExceptionInInitializerError - which took down
+     * dictionary import, the Chinese reverse lookup and the search screen at
+     * the same time. Falling back to a never-matching pattern keeps every
+     * other pattern usable instead.
+     */
+    private fun safeRegex(pattern: String): Regex = try {
+        Regex(pattern)
+    } catch (t: Throwable) {
+        Log.e(TAG, "Invalid pattern, disabled: $pattern", t)
+        Regex("(?!)")
+    }
 
     /** Single characters that are structural glue inside a definition. */
     private val NOISE_UNITS = setOf(
@@ -114,7 +143,7 @@ object ChineseIndex {
 
     /** Sanitize an id used as part of a file name. */
     private fun fileName(id: String, suffix: String = ""): String =
-        "chinese_index_" + id.replace(Regex("[^A-Za-z0-9_-]"), "_") + suffix + ".db"
+        "chinese_index_" + id.replace(UNSAFE_ID, "_") + suffix + ".db"
 
     fun path(context: Context, id: String): String = File(context.filesDir, fileName(id)).absolutePath
     fun exists(context: Context, id: String): Boolean = File(context.filesDir, fileName(id)).isFile

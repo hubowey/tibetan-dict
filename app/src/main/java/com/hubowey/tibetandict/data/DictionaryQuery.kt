@@ -169,7 +169,14 @@ object DictionaryQuery {
         }
 
         val perDictionary = ids.mapIndexed { index, dictionaryId ->
-            if (ChineseIndex.hasUsableIndex(context, dictionaryId)) {
+            // Touching ChineseIndex runs its class initialiser, and a failure
+            // there used to escape as ExceptionInInitializerError straight to
+            // the caller - which is what closed the search screen while the
+            // user was still typing. Degrade to the plain per-dictionary
+            // lookup instead of crashing.
+            val hasIndex = runCatching { ChineseIndex.hasUsableIndex(context, dictionaryId) }
+                .getOrDefault(false)
+            if (hasIndex) {
                 try {
                     ChineseIndex.lookup(context, text, limit, listOf(dictionaryId)).map { indexed ->
                         val entry = try {

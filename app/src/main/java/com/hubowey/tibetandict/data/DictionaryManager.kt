@@ -141,7 +141,10 @@ object DictionaryManager {
         val victim = list.find { it.id == id }
         if (victim != null) {
             invalidateBackend(victim.path)
-            ChineseIndex.invalidate(context, id)
+            // The index is a cache: dropping it must never block the removal
+            // of the dictionary itself.
+            runCatching { ChineseIndex.invalidate(context, id) }
+                .onFailure { Log.w(TAG, "Cannot drop Chinese index for $id", it) }
             File(victim.path).delete()
         }
         val next = list.filter { it.id != id }
@@ -266,15 +269,20 @@ object DictionaryManager {
                         Log.e(TAG, "Chinese index rebuild failed for ${entry.id}", t)
                     }
                 }
+            } catch (t: Throwable) {
+                // Nothing may leave this worker uncaught: an uncaught error
+                // kills the whole process ("FATAL EXCEPTION: dict-index")
+                // instead of just failing one dictionary.
+                Log.e(TAG, "Chinese index worker failed", t)
             } finally {
-                reportIndexProgress(0)
-                if (builtAny) reportIndexProgress(INDEX_READY)
+                runCatching { reportIndexProgress(0) }
+                if (builtAny) runCatching { reportIndexProgress(INDEX_READY) }
                 indexScheduled.set(false)
                 // A dictionary enabled while this worker was running would be
                 // skipped by the compareAndSet above. Re-check once, but only
                 // after real progress so a broken dictionary cannot cause a
                 // tight retry loop.
-                if (builtAny) maybeRebuildIndexes(app)
+                if (builtAny) runCatching { maybeRebuildIndexes(app) }
             }
         }
     }
@@ -298,11 +306,17 @@ object DictionaryManager {
                     saveEntries(app, list)
                     compositeKey = null
                 }
-                ChineseIndex.invalidate(app, LOCAL_ID)
+                // The shadow index only powers the Chinese reverse lookup.
+                // A failure here must not turn a successful import into a
+                // reported import error, which is exactly what happened when
+                // ChineseIndex failed to initialise.
+                runCatching { ChineseIndex.invalidate(app, LOCAL_ID) }
+                    .onFailure { Log.w(TAG, "Cannot drop stale Chinese index", it) }
                 val result = ensureLoadedBlocking(app)
                 // Do not wait for the user to type a query before starting the
                 // shadow index; progress is delivered through the listener.
-                maybeRebuildIndexes(app)
+                runCatching { maybeRebuildIndexes(app) }
+                    .onFailure { Log.w(TAG, "Cannot schedule Chinese index", it) }
                 mainHandler.post { callback(result, null) }
             } catch (t: Throwable) {
                 Log.e(TAG, "importAsync failed for $uri", t)
@@ -321,9 +335,11 @@ object DictionaryManager {
             saveEntries(app, list)
             compositeKey = null
         }
-        ChineseIndex.invalidate(app, LOCAL_ID)
+        runCatching { ChineseIndex.invalidate(app, LOCAL_ID) }
+            .onFailure { Log.w(TAG, "Cannot drop stale Chinese index", it) }
         val result = ensureLoadedBlocking(app)
-        maybeRebuildIndexes(app)
+        runCatching { maybeRebuildIndexes(app) }
+            .onFailure { Log.w(TAG, "Cannot schedule Chinese index", it) }
         return result
     }
 
