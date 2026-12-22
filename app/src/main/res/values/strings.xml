@@ -55,8 +55,6 @@
     <string name="tap_settings_opened">On</string>
     <string name="tap_settings_hint">Enable it once in system settings; text is read only when the cursor or selection changes and is never networked, stored or uploaded.</string>
 
-    <string name="granularity_precise">Precise</string>
-    <string name="granularity_fine">Fine</string>
     <string name="segment_particle">Function word (no lookup needed)</string>
     <string name="segment_oov">Not in the dictionary; try a nearby syllable</string>
 
@@ -64,9 +62,6 @@
     <string name="search_query_failed">Query failed; retry or export the logs for details</string>
     <string name="settings_title">Segmentation settings</string>
     <string name="settings_hide">Hide settings</string>
-    <string name="settings_granularity">Granularity</string>
-    <string name="granularity_coarse">Long words first</string>
-    <string name="settings_long_word">Long-word bias: %1$s (higher values avoid over-splitting)</string>
     <string name="settings_max_syllables">Maximum word length: %1$d syllables</string>
     <string name="settings_cursor_mode">Live cursor lookup</string>
     <string name="settings_cursor_hint">Show a definition when the cursor rests on a Tibetan phrase in another app</string>

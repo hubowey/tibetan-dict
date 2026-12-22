@@ -738,7 +738,7 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Persistent controls for the syllable DAG. The same parameters are read by
+     * Persistent controls for the segmenter. The same parameters are read by
      * the PROCESS_TEXT entry and live cursor lookup, so changing
      * them here changes every way of consulting the dictionary.
      */
@@ -758,75 +758,6 @@ class MainActivity : ComponentActivity() {
             )
         ) {
             Column(Modifier.padding(14.dp)) {
-                Text(
-                    stringResource(R.string.settings_granularity),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Spacer(Modifier.height(6.dp))
-                // Stable segmented buttons. The previous Expressive button
-                // group animated the width of every item from inside the group
-                // (ButtonGroup.customItem + Modifier.animateWidth), which meant
-                // the group had to re-measure children whose size was still
-                // animating -- the shape of that interaction is what took the
-                // settings tab down.
-                val modes = TibetanSegmenter.Granularity.entries
-                // Every segment shares one capsule shape, one height and an even
-                // weight. SegmentedButtonDefaults.itemShape flattens the middle
-                // item into a square and the selected one grows a check mark, so
-                // the row used to render three buttons with different widths,
-                // different heights and different corner radii.
-                val segmentShape = RoundedCornerShape(percent = 50)
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    modes.forEachIndexed { index, mode ->
-                        SegmentedButton(
-                            selected = params.granularity == mode,
-                            onClick = { onParams(params.copy(granularity = mode)) },
-                            shape = segmentShape,
-                            icon = {},
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(
-                                    start = if (index == 0) 0.dp else 4.dp,
-                                    end = if (index == modes.lastIndex) 0.dp else 4.dp
-                                )
-                                .height(44.dp),
-                            label = {
-                                Text(
-                                    text = when (mode) {
-                                        TibetanSegmenter.Granularity.COARSE ->
-                                            stringResource(R.string.granularity_coarse)
-                                        TibetanSegmenter.Granularity.PRECISE ->
-                                            stringResource(R.string.granularity_precise)
-                                        TibetanSegmenter.Granularity.FINE ->
-                                            stringResource(R.string.granularity_fine)
-                                    },
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        )
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    stringResource(
-                        R.string.settings_long_word,
-                        "%.1f".format(params.longWordBias)
-                    ),
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                // Plain Slider overloads: rememberSliderState was fed a value
-                // that was not aligned to the requested step count, and the
-                // slider state is what resolved the drag position on every
-                // recomposition, so drawing the panel could throw before the
-                // first frame was even shown.
-                Slider(
-                    value = params.longWordBias.toFloat()
-                        .coerceIn(SegmentationSettings.MIN_BIAS, SegmentationSettings.MAX_BIAS),
-                    onValueChange = { onParams(params.copy(longWordBias = it.toDouble())) },
-                    valueRange = SegmentationSettings.MIN_BIAS..SegmentationSettings.MAX_BIAS
-                )
                 Text(
                     stringResource(R.string.settings_max_syllables, params.maxSyllables),
                     style = MaterialTheme.typography.bodyMedium

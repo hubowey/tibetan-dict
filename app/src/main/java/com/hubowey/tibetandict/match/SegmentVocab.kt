@@ -11,7 +11,11 @@ import com.hubowey.tibetandict.data.DictionarySource
  */
 object SegmentVocab {
 
-    data class Vocab(val words: Set<String>, val syllableFreq: Map<String, Int>) {
+    data class Vocab(
+        val words: Set<String>,
+        val syllableFreq: Map<String, Int>,
+        val automaton: SyllableAutomaton
+    ) {
         /** Frequent syllables are likelier to be real words, so penalize less. */
         fun oovPenalty(syllable: String): Double {
             val f = syllableFreq[syllable] ?: 0
@@ -51,7 +55,7 @@ object SegmentVocab {
                 if (s.isNotEmpty()) freq[s] = (freq[s] ?: 0) + 1
             }
         }
-        val built = Vocab(set, freq)
+        val built = Vocab(set, freq, SyllableAutomaton(set))
         cached = built
         cachedFor = source
         return built

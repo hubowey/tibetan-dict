@@ -55,8 +55,6 @@
     <string name="tap_settings_opened">已开启</string>
     <string name="tap_settings_hint">在系统设置里开启一次即可；仅在光标移动或文本选择变化时读取文字，不联网、不保存、不上传。</string>
 
-    <string name="granularity_precise">精确优先</string>
-    <string name="granularity_fine">细粒度</string>
     <string name="segment_particle">虚词（无需查询）</string>
     <string name="segment_oov">未收录，试试相近音节</string>
 
@@ -64,9 +62,6 @@
     <string name="search_query_failed">查询出错，请重试或导出日志查看原因</string>
     <string name="settings_title">分词设置</string>
     <string name="settings_hide">收起设置</string>
-    <string name="settings_granularity">切分粒度</string>
-    <string name="granularity_coarse">长词优先</string>
-    <string name="settings_long_word">长词优先强度：%1$s（越大越不容易切碎）</string>
     <string name="settings_max_syllables">最大词长：%1$d 个音节</string>
     <string name="settings_cursor_mode">光标实时取词</string>
     <string name="settings_cursor_hint">在其他应用中将光标停在藏文词组上时自动显示释义</string>
