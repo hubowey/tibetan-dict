@@ -2,6 +2,7 @@ package com.hubowey.tibetandict.tap
 
 import com.hubowey.tibetandict.data.DictionaryDb.Companion.TSHEG
 import com.hubowey.tibetandict.data.DictionarySource
+import com.hubowey.tibetandict.match.SegmentVocab
 import com.hubowey.tibetandict.match.TibetanSegmenter
 import java.text.Normalizer
 
@@ -47,7 +48,12 @@ object CursorWordPicker {
         val local = s.substring(start, end)
         val localCaret = at - start
 
-        val segments = if (source == null) {
+        // The caller is the accessibility service, which runs this on the main
+        // thread. Building the vocabulary means enumerating ~78k headwords, so
+        // only segment when it is already cached; otherwise fall back to the
+        // syllable join below and let the background warm-up finish.
+        val vocabularyReady = source != null && SegmentVocab.cached(source) != null
+        val segments = if (source == null || !vocabularyReady) {
             emptyList()
         } else {
             try {

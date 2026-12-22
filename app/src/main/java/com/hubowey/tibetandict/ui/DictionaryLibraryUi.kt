@@ -19,7 +19,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -43,6 +43,9 @@ import com.hubowey.tibetandict.data.DictionaryDownloader
 import com.hubowey.tibetandict.data.DictionaryManager
 import com.hubowey.tibetandict.ui.theme.expressiveMorphShape
 import com.hubowey.tibetandict.util.AppLocale
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 /**
@@ -144,9 +147,10 @@ fun DictionaryDownloadDialog(
     onMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var activeId by remember { mutableStateOf<String?>(null) }
-    var progress by remember { mutableStateOf<DictionaryDownloader.State?>(null) }
+    // Read from the process-scope holder: dismissing the dialog must not cancel
+    // the transfer, and reopening it must show the transfer still running.
+    val activeId = DictionaryDownloads.inFlightId
+    val progress = DictionaryDownloads.progress
 
     Dialog(onDismissRequest = { if (activeId == null) onDismiss() }) {
         Card(
@@ -199,21 +203,15 @@ fun DictionaryDownloadDialog(
                         } else {
                             Button(
                                 onClick = {
-                                    startDownload(
-                                        context, item, catalog.baseUrl, scope,
-                                        setActive = { activeId = it },
-                                        setProgress = { progress = it },
+                                    DictionaryDownloads.start(
+                                        context = context,
+                                        item = item,
+                                        baseUrl = catalog.baseUrl,
                                         onInstalled = {
-                                            activeId = null
-                                            progress = null
                                             onInstalled()
                                             onDismiss()
                                         },
-                                        onFail = { msg ->
-                                            activeId = null
-                                            progress = null
-                                            onMessage(msg)
-                                        }
+                                        onFail = { msg -> onMessage(msg) }
                                     )
                                 },
                                 enabled = activeId == null,
@@ -253,7 +251,7 @@ private fun DownloadProgress(state: DictionaryDownloader.State) {
         )
     }
     Column(Modifier.fillMaxWidth()) {
-        LinearWavyProgressIndicator(
+        LinearProgressIndicator(
             progress = { fraction },
             modifier = Modifier.fillMaxWidth()
         )
@@ -266,33 +264,49 @@ private fun DownloadProgress(state: DictionaryDownloader.State) {
     }
 }
 
-private fun startDownload(
-    context: android.content.Context,
-    item: CatalogItem,
-    baseUrl: String,
-    scope: kotlinx.coroutines.CoroutineScope,
-    setActive: (String?) -> Unit,
-    setProgress: (DictionaryDownloader.State?) -> Unit,
-    onInstalled: () -> Unit,
-    onFail: (String) -> Unit
-) {
-    setActive(item.id)
-    setProgress(DictionaryDownloader.State(0L, item.size, DictionaryDownloader.Phase.CONNECTING))
-    scope.launch {
-        try {
-            val file = DictionaryDownloader.download(context, item, baseUrl) { setProgress(it) }
-            DictionaryManager.registerDownload(context, item, file)
-            // Make the composite pick up the new dictionary without waiting for
-            // the next process start.
-            DictionaryManager.ensureLoaded(context) { _, _ -> }
-            onInstalled()
-        } catch (t: Throwable) {
-            onFail(
-                context.getString(
-                    R.string.library_failed,
-                    t.message ?: t.javaClass.simpleName
+/**
+ * Holds the running download at process scope. Previously the transfer ran on
+ * the dialog's remembered scope, so dismissing the dialog cancelled it and left
+ * a stale .part file plus an activeId that never cleared.
+ */
+internal object DictionaryDownloads {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    var inFlightId by mutableStateOf<String?>(null)
+        private set
+    var progress by mutableStateOf<DictionaryDownloader.State?>(null)
+        private set
+
+    fun start(
+        context: android.content.Context,
+        item: CatalogItem,
+        baseUrl: String,
+        onInstalled: () -> Unit,
+        onFail: (String) -> Unit
+    ) {
+        val app: android.content.Context = context.applicationContext ?: context
+        inFlightId = item.id
+        progress = DictionaryDownloader.State(0L, item.size, DictionaryDownloader.Phase.CONNECTING)
+        scope.launch {
+            try {
+                val file = DictionaryDownloader.download(app, item, baseUrl) { progress = it }
+                DictionaryManager.registerDownload(app, item, file)
+                // Make the composite pick up the new dictionary without waiting
+                // for the next process start.
+                DictionaryManager.ensureLoaded(app) { _, _ -> }
+                onInstalled()
+            } catch (t: Throwable) {
+                onFail(
+                    app.getString(
+                        R.string.library_failed,
+                        t.message ?: t.javaClass.simpleName
+                    )
                 )
-            )
+            } finally {
+                inFlightId = null
+                progress = null
+            }
         }
     }
 }

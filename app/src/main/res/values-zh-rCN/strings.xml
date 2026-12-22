@@ -115,6 +115,7 @@
     <string name="flashcard_show_answer">显示释义</string>
     <string name="flashcard_again">再练一次</string>
     <string name="flashcard_remembered">认识了</string>
+    <string name="flashcards_auto_record">查询成功时自动加入闪卡</string>
     <string name="flashcard_remove">从闪卡中移除</string>
     <string name="about_github">打开 GitHub 仓库</string>
     <string name="about_close">关闭</string>

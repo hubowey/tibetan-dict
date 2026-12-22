@@ -27,6 +27,13 @@ class MdxDictionary(private val path: String) : DictionarySource {
 
     private val initLock = Any()
 
+    // Reverse lookup strips HTML from the same articles on every query; the
+    // page sources never change after import, so keep the recent conversions.
+    private val plainCache = object : LinkedHashMap<String, String>(128, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>): Boolean =
+            size > PLAIN_CACHE_ENTRIES
+    }
+
     companion object {
         const val TSHEG = '\u0f0b'
         // All 34 Tibetan root letters, used to enumerate the full headword list.
@@ -39,6 +46,7 @@ class MdxDictionary(private val path: String) : DictionarySource {
         // path never reaches this fallback at all.
         private const val REVERSE_SCAN_LIMIT = 12_000
         private const val REVERSE_SCAN_BUDGET_MS = 2_500L
+        private const val PLAIN_CACHE_ENTRIES = 4_096
         // Many MDX dictionaries embed a stylesheet in every article; dropping
         // only the tags leaves texts like "p{margin:0}" in the plain definition.
         private val STYLE_BLOCK = Regex("(?is)<(style|script|head)\\b[^>]*>.*?</\\1>")
@@ -90,12 +98,15 @@ class MdxDictionary(private val path: String) : DictionarySource {
     }
 
     private fun plain(html: String): String {
+        synchronized(plainCache) { plainCache[html] }?.let { return it }
         val stripped = HTML_TAG.replace(STYLE_BLOCK.replace(HTML_COMMENT.replace(html, " "), " "), " ")
         val decoded = stripped
             .replace("&nbsp;", " ").replace("&amp;", "&")
             .replace("&lt;", "<").replace("&gt;", ">")
             .replace("&quot;", "\"").replace("&#39;", "'")
-        return Normalizer.normalize(WHITESPACE.replace(decoded, " "), Normalizer.Form.NFC).trim()
+        val text = Normalizer.normalize(WHITESPACE.replace(decoded, " "), Normalizer.Form.NFC).trim()
+        synchronized(plainCache) { plainCache[html] = text }
+        return text
     }
 
     private fun entryOf(word: String): Entry? {

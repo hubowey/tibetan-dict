@@ -43,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import java.util.concurrent.Executors
 import androidx.compose.ui.viewinterop.AndroidView
 import com.hubowey.tibetandict.R
 import com.hubowey.tibetandict.data.DictionaryManager
@@ -60,6 +61,10 @@ import kotlinx.coroutines.delay
  * with Material 3 Expressive. Loading and matching run off the main thread.
  */
 class ProcessTextActivity : ComponentActivity() {
+
+    private val matchWorker = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "dict-match")
+    }
 
     private var resultState by mutableStateOf<UiState>(UiState.Loading)
 
@@ -106,7 +111,10 @@ class ProcessTextActivity : ComponentActivity() {
             }
             val matcher = TibetanMatcher(source)
             val params = SegmentationSettings.params(this)
-            Thread({
+            // A single named worker instead of a bare thread: process-text can
+            // be triggered repeatedly from the share menu, and those threads
+            // were never cancellable.
+            matchWorker.execute {
                 try {
                     val r = render(matcher, text, params)
                     runOnUiThread {
@@ -119,7 +127,7 @@ class ProcessTextActivity : ComponentActivity() {
                         }
                     }
                 }
-            }, "dict-match").start()
+            }
         }
     }
 
@@ -337,6 +345,7 @@ class ProcessTextActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        matchWorker.shutdownNow()
         super.onDestroy()
         // Keep the cached dictionary alive across activity restarts.
     }

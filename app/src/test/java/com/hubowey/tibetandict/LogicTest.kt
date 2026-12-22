@@ -97,6 +97,28 @@ class LogicTest {
     }
 
     @Test
+    fun bareCaseEndingIsStrippedOnlyForMultiSyllableStems() {
+        val source = stub(listOf("བཀྲ་ཤིས", "བ"))
+        // བཀྲ་ཤིས + ར is a genitive; the stem is a real headword.
+        val inflected = TibetanSegmenter.segment("བཀྲ་ཤིས་ར", source)
+        assertEquals("བཀྲ་ཤིས", inflected.first().lookupForm)
+        // བར is a single syllable: stripping its final letter would turn a
+        // one-syllable word into བ, so the bare-suffix rule must not apply.
+        val short = TibetanSegmenter.segment("བར", source)
+        assertFalse(short.any { it.lookupForm == "བ" })
+    }
+
+    @Test
+    fun reverseMergeHonoursTheLimit() {
+        fun hit(headword: String) = DictionaryQuery.Hit(headword, emptyList(), "reverse")
+        val limited = mergeReverseHits(
+            listOf(listOf(hit("A"), hit("B")), listOf(hit("C"))),
+            limit = 2
+        )
+        assertEquals(listOf("A", "C"), limited.map { it.headword })
+    }
+
+    @Test
     fun reverseResultsMergeDictionaryRanksWithoutStarvingLaterDictionaries() {
         fun hit(headword: String) = DictionaryQuery.Hit(headword, emptyList(), "reverse")
         val merged = mergeReverseHits(

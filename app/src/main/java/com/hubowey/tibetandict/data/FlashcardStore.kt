@@ -10,6 +10,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.text.Normalizer
 import java.util.Locale
+import java.util.concurrent.Executors
 
 data class Flashcard(
     val id: String,
@@ -49,13 +50,33 @@ internal fun flashcardReviewSchedule(
     return FlashcardReviewSchedule(intervalDays, now + wait)
 }
 
-/** Local flashcard deck populated from successful search and cursor lookups. */
+/**
+ * Local flashcard deck populated from successful search and cursor lookups.
+ *
+ * Every mutation is a read-modify-write over one JSON blob, so all of them run
+ * under [lock]: the search screen and the accessibility service used to
+ * interleave those writes and lose cards. The deck is also bounded, because an
+ * unbounded deck meant an ever growing JSON string parsed on the main thread.
+ */
 object FlashcardStore {
 
     private const val TAG = "FlashcardStore"
     private const val PREFS = "flashcard_prefs"
     private const val KEY_CARDS = "cards"
-    fun load(context: Context): List<Flashcard> {
+    private const val KEY_AUTO = "auto_record"
+
+    /** Cards kept at most; the oldest unreviewed cards are dropped first. */
+    const val MAX_CARDS = 400
+
+    /** Upper bound for one stored answer, in characters. */
+    private const val MAX_BACK_CHARS = 2_000
+
+    private val lock = Any()
+
+    @Volatile
+    private var autoRecordCache: Boolean? = null
+
+    fun load(context: Context): List<Flashcard> = synchronized(lock) {
         val raw = prefs(context).getString(KEY_CARDS, null) ?: return emptyList()
         return try {
             val array = JSONArray(raw)
@@ -63,7 +84,7 @@ object FlashcardStore {
                 for (i in 0 until array.length()) {
                     val json = array.optJSONObject(i) ?: continue
                     val front = json.optString("front").trim()
-                    val back = json.optString("back").trim()
+                    val back = json.optString("back").trim().take(MAX_BACK_CHARS)
                     val id = normalizedId(front)
                     if (id.isEmpty() || back.isEmpty()) continue
                     add(
@@ -87,13 +108,28 @@ object FlashcardStore {
     fun observe(context: Context, onChanged: (List<Flashcard>) -> Unit): () -> Unit {
         val sharedPreferences = prefs(context)
         val mainHandler = Handler(Looper.getMainLooper())
+        val io = Executors.newSingleThreadExecutor()
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key == KEY_CARDS) {
-                mainHandler.post { onChanged(load(context)) }
+                // Parsing the deck is not free; keep it off the main thread and
+                // only hand the finished list back to the UI.
+                try {
+                    io.execute {
+                        val cards = load(context)
+                        mainHandler.post { onChanged(cards) }
+                    }
+                } catch (t: Exception) {
+                    // The observer was already unregistered and the worker shut
+                    // down; there is nothing left to refresh.
+                    Log.w(TAG, "Flashcard observer stopped", t)
+                }
             }
         }
         sharedPreferences.registerOnSharedPreferenceChangeListener(listener)
-        return { sharedPreferences.unregisterOnSharedPreferenceChangeListener(listener) }
+        return {
+            sharedPreferences.unregisterOnSharedPreferenceChangeListener(listener)
+            io.shutdown()
+        }
     }
 
     fun answerFor(outcome: DictionaryQuery.Outcome, context: Context): String? {
@@ -118,19 +154,41 @@ object FlashcardStore {
                 !hit.snippet.isNullOrBlank() -> hit.snippet.take(400)
                 else -> return@mapNotNull null
             }
-            "【${hit.headword}】\n$detail"
+            "\u3010${hit.headword}\u3011\n$detail"
         }
         return definitions.joinToString("\n\n").takeIf { it.isNotBlank() }
     }
+
+    /** Whether finished lookups are turned into flashcards automatically. */
+    fun autoRecordEnabled(context: Context): Boolean {
+        autoRecordCache?.let { return it }
+        val stored = prefs(context).getBoolean(KEY_AUTO, true)
+        autoRecordCache = stored
+        return stored
+    }
+
+    fun setAutoRecordEnabled(context: Context, enabled: Boolean) {
+        autoRecordCache = enabled
+        prefs(context).edit().putBoolean(KEY_AUTO, enabled).apply()
+    }
+
+    /** Records a lookup only when the user left automatic recording on. */
+    fun recordSearchIfEnabled(
+        context: Context,
+        front: String,
+        back: String,
+        now: Long = System.currentTimeMillis()
+    ): List<Flashcard> =
+        if (autoRecordEnabled(context)) recordSearch(context, front, back, now) else load(context)
 
     fun recordSearch(
         context: Context,
         front: String,
         back: String,
         now: Long = System.currentTimeMillis()
-    ): List<Flashcard> {
+    ): List<Flashcard> = synchronized(lock) {
         val question = front.trim()
-        val answer = back.trim()
+        val answer = back.trim().take(MAX_BACK_CHARS)
         val id = normalizedId(question)
         if (id.isEmpty() || answer.isEmpty()) return load(context)
 
@@ -151,6 +209,7 @@ object FlashcardStore {
                     intervalDays = 0
                 )
             )
+            trim(cards)
         }
         save(context, cards)
         return cards
@@ -161,7 +220,7 @@ object FlashcardStore {
         id: String,
         remembered: Boolean,
         now: Long = System.currentTimeMillis()
-    ): List<Flashcard> {
+    ): List<Flashcard> = synchronized(lock) {
         val cards = load(context).map { card ->
             if (card.id != id) return@map card
             val schedule = flashcardReviewSchedule(card.intervalDays, remembered, now)
@@ -171,10 +230,28 @@ object FlashcardStore {
         return cards
     }
 
-    fun remove(context: Context, id: String): List<Flashcard> {
+    fun remove(context: Context, id: String): List<Flashcard> = synchronized(lock) {
         val cards = load(context).filterNot { it.id == id }
         save(context, cards)
         return cards
+    }
+
+    /** Drop the oldest cards that were never reviewed, then the oldest overall. */
+    private fun trim(cards: MutableList<Flashcard>) {
+        if (cards.size <= MAX_CARDS) return
+        val overflow = cards.size - MAX_CARDS
+        val doomed = HashSet<String>()
+        cards.filter { it.intervalDays == 0 && it.dueAt == 0L }
+            .sortedBy { it.createdAt }
+            .take(overflow)
+            .forEach { doomed.add(it.id) }
+        if (doomed.size < overflow) {
+            cards.filter { it.id !in doomed }
+                .sortedBy { it.createdAt }
+                .take(overflow - doomed.size)
+                .forEach { doomed.add(it.id) }
+        }
+        cards.removeAll { it.id in doomed }
     }
 
     private fun normalizedId(front: String): String =

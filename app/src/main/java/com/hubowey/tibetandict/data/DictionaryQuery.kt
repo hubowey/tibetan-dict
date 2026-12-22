@@ -153,10 +153,14 @@ object DictionaryQuery {
         source: DictionarySource,
         limit: Int
     ): List<Hit> {
-        val enabled = DictionaryManager.installed(context).filter { it.enabled }
         val composite = source as? CompositeDictionarySource
         val children = composite?.children()
-        if (children == null || children.size != enabled.size) {
+        // Pair every child with the id it was built from. Reading the enabled
+        // list again here used to misalign id and child whenever the order of
+        // the two lists differed, so a hit could be looked up in another
+        // dictionary's source.
+        val ids = composite?.ids()
+        if (children == null || ids == null || ids.size != children.size) {
             return try {
                 source.lookupChinese(text, limit).map { Hit(it.headword, it.senses, "reverse") }
             } catch (_: Throwable) {
@@ -164,10 +168,10 @@ object DictionaryQuery {
             }
         }
 
-        val perDictionary = enabled.mapIndexed { index, dictionary ->
-            if (ChineseIndex.hasUsableIndex(context, dictionary.id)) {
+        val perDictionary = ids.mapIndexed { index, dictionaryId ->
+            if (ChineseIndex.hasUsableIndex(context, dictionaryId)) {
                 try {
-                    ChineseIndex.lookup(context, text, limit, listOf(dictionary.id)).map { indexed ->
+                    ChineseIndex.lookup(context, text, limit, listOf(dictionaryId)).map { indexed ->
                         val entry = try {
                             children[index].lookupExact(indexed.headword)
                         } catch (_: Throwable) {

@@ -28,6 +28,12 @@ object SegmentVocab {
     @Volatile
     private var cached: Vocab? = null
 
+    /** The cached vocabulary for [source], or null when it was never built. */
+    fun cached(source: DictionarySource): Vocab? {
+        val existing = cached
+        return if (existing != null && cachedFor === source) existing else null
+    }
+
     @Synchronized
     fun get(source: DictionarySource): Vocab {
         val existing = cached

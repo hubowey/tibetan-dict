@@ -72,6 +72,13 @@ object TibetanSegmenter {
         "དང", "ནས", "དུ", "ཏུ", "སུ", "པོ", "མོ", "ཞེས", "ཅེས", "འོ", "འམ", "འང"
     )
 
+    /**
+     * Single-letter case endings. They cannot join [SUFFIXES] because stripping
+     * one letter from a one-syllable word would mangle most headwords, so they
+     * are only tried on stems that still contain a tsheg.
+     */
+    private val BARE_CASE_SUFFIXES = listOf("ར", "ས")
+
     /** NFC is required for Tibetan combining marks; NFKC would corrupt them. */
     private fun clauses(raw: String): List<String> {
         val s = Normalizer.normalize(raw, Normalizer.Form.NFC)
@@ -125,6 +132,11 @@ object TibetanSegmenter {
             if (text.length <= suffix.length || !text.endsWith(suffix)) continue
             val stem = text.removeSuffix(suffix).trimEnd(TSHEG)
             if (stem.isNotEmpty() && vocab.words.contains(stem)) return stem
+        }
+        for (suffix in BARE_CASE_SUFFIXES) {
+            if (text.length <= suffix.length || !text.endsWith(suffix)) continue
+            val stem = text.removeSuffix(suffix).trimEnd(TSHEG)
+            if (stem.contains(TSHEG) && vocab.words.contains(stem)) return stem
         }
         return text
     }

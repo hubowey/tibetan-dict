@@ -7,18 +7,31 @@ package com.hubowey.tibetandict.data
  * more than one dictionary is enabled.
  */
 class CompositeDictionarySource(
-    private val sources: List<DictionarySource>
+    private val sources: List<DictionarySource>,
+    private val dictionaryIds: List<String> = emptyList()
 ) : DictionarySource {
 
     override val displayName: String =
         if (sources.isEmpty()) "No dictionary" else sources.joinToString(" + ") { it.displayName }
 
     override fun lookupExact(word: String): DictionaryDb.Entry? {
+        // With several dictionaries enabled the user expects the union of the
+        // definitions, not whichever source happens to come first. Identical
+        // glosses are collapsed so the same definition is not shown twice.
+        var headword: String? = null
+        val senses = mutableListOf<DictionaryDb.Sense>()
+        val seen = HashSet<String>()
         for (s in sources) {
             val hit = try { s.lookupExact(word) } catch (_: Throwable) { null }
-            if (hit != null && hit.senses.isNotEmpty()) return hit
+            if (hit == null || hit.senses.isEmpty()) continue
+            if (headword == null) headword = hit.headword
+            for (sense in hit.senses) {
+                val key = sense.plain.trim()
+                if (seen.add(key)) senses.add(sense)
+            }
         }
-        return null
+        val hw = headword ?: return null
+        return DictionaryDb.Entry(hw, senses)
     }
 
     override fun recallBySyllables(syllables: List<String>, limitPerSyllable: Int): Set<String> {
@@ -73,6 +86,13 @@ class CompositeDictionarySource(
 
     /** The sources owned by this composite; used to build per-dictionary indexes. */
     fun children(): List<DictionarySource> = sources
+
+    /**
+     * Ids parallel to [children]. Callers must pair by position with this list
+     * rather than with a freshly read installed-dictionary list: only this list
+     * is guaranteed to follow the same order as [children].
+     */
+    fun ids(): List<String> = dictionaryIds
 
     override fun close() {
         for (s in sources) {

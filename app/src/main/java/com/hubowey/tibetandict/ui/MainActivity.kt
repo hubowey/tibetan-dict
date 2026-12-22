@@ -303,7 +303,7 @@ class MainActivity : ComponentActivity() {
         var importing by remember { mutableStateOf(false) }
         var indexProgress by remember { mutableIntStateOf(0) }
         var exporting by remember { mutableStateOf(false) }
-        var status by remember { mutableStateOf(readStatus()) }
+        var status by remember { mutableStateOf("") }
         var dictVersion by remember { mutableIntStateOf(0) }
         var queryText by remember { mutableStateOf("") }
         var outcome by remember { mutableStateOf(DictionaryQuery.Outcome()) }
@@ -311,9 +311,10 @@ class MainActivity : ComponentActivity() {
         var params by remember { mutableStateOf(SegmentationSettings.params(context)) }
         var cursorMode by remember { mutableStateOf(SegmentationSettings.cursorMode(context)) }
         var selectedTab by remember { mutableIntStateOf(0) }
-        var flashcards by remember { mutableStateOf(FlashcardStore.load(context)) }
+        var flashcards by remember { mutableStateOf<List<Flashcard>>(emptyList()) }
+        var autoRecord by remember { mutableStateOf(FlashcardStore.autoRecordEnabled(context)) }
         var revealedFlashcardId by remember { mutableStateOf<String?>(null) }
-        var library by remember { mutableStateOf(DictionaryManager.installed(context)) }
+        var library by remember { mutableStateOf<List<DictionaryManager.InstalledDict>>(emptyList()) }
         var catalog by remember { mutableStateOf<DictionaryCatalogData?>(null) }
         var showDownload by remember { mutableStateOf(!DictionaryManager.hasAny(context)) }
         var showLanguageDialog by remember { mutableStateOf(false) }
@@ -321,6 +322,22 @@ class MainActivity : ComponentActivity() {
 
         // The catalog is a tiny JSON file in the repository; a bundled fallback
         // keeps the download window usable when the raw host is unreachable.
+        // Status, library and deck are all prefs/file reads. Doing them inside
+        // remember() ran that IO on the main thread of the first frame; load
+        // them off the main thread and publish once they are ready.
+        LaunchedEffect(Unit) {
+            val initial = withContext(Dispatchers.IO) {
+                InitialState(
+                    status = readStatus(),
+                    library = DictionaryManager.installed(context),
+                    flashcards = FlashcardStore.load(context)
+                )
+            }
+            status = initial.status
+            library = initial.library
+            flashcards = initial.flashcards
+        }
+
         LaunchedEffect(Unit) { catalog = DictionaryCatalog.load() }
 
         // Shadow-index builds report their progress from a background loader;
@@ -365,7 +382,11 @@ class MainActivity : ComponentActivity() {
             val answer = FlashcardStore.answerFor(result, context)
             if (answer != null) {
                 delay(700L)
-                flashcards = FlashcardStore.recordSearch(context, queryText, answer)
+                // delay() is cancellable, so a newer keystroke has already
+                // replaced this effect and the stale answer is never stored.
+                flashcards = withContext(Dispatchers.IO) {
+                    FlashcardStore.recordSearchIfEnabled(context, queryText, answer)
+                }
             }
         }
 
@@ -510,6 +531,11 @@ class MainActivity : ComponentActivity() {
                 } else if (selectedTab == 1) {
                     FlashcardsScreen(
                         cards = flashcards,
+                        autoRecord = autoRecord,
+                        onAutoRecord = { on ->
+                            autoRecord = on
+                            FlashcardStore.setAutoRecordEnabled(context, on)
+                        },
                         revealedCardId = revealedFlashcardId,
                         onReveal = { revealedFlashcardId = it },
                         onReview = { id, remembered ->
@@ -928,6 +954,8 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun FlashcardsScreen(
         cards: List<Flashcard>,
+        autoRecord: Boolean,
+        onAutoRecord: (Boolean) -> Unit,
         revealedCardId: String?,
         onReveal: (String) -> Unit,
         onReview: (String, Boolean) -> Unit,
@@ -954,6 +982,18 @@ class MainActivity : ComponentActivity() {
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    stringResource(R.string.flashcards_auto_record),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                Switch(checked = autoRecord, onCheckedChange = onAutoRecord)
+            }
 
             if (current == null) {
                 Card(
@@ -1264,6 +1304,12 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    private data class InitialState(
+        val status: String,
+        val library: List<DictionaryManager.InstalledDict>,
+        val flashcards: List<Flashcard>
+    )
 
     private fun readStatus(): String {
         val enabled = DictionaryManager.installed(this).filter { it.enabled }

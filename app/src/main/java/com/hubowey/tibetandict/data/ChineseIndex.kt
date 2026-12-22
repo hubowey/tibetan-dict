@@ -53,10 +53,49 @@ object ChineseIndex {
     /** A reverse-lookup hit plus the gloss unit that made it match. */
     data class Hit(val headword: String, val snippet: String)
 
-    private data class Reader(val db: SQLiteDatabase, val fts: Boolean)
+    private class Reader(val db: SQLiteDatabase, val fts: Boolean) {
+        // A rebuild replaces the file and asks for the handle to be closed. A
+        // query that is already using the handle must finish first, otherwise
+        // it silently degrades to an empty result set.
+        var refs: Int = 0
+        var stale: Boolean = false
+    }
 
     /** One read handle per dictionary, so toggling a dictionary never rebuilds another's index. */
     private val readers = HashMap<String, Reader>()
+
+    /** @return false when the handle went stale before it could be pinned. */
+    private fun acquire(reader: Reader): Boolean = synchronized(this) {
+        if (reader.stale || !reader.db.isOpen) {
+            false
+        } else {
+            reader.refs++
+            true
+        }
+    }
+
+    private fun releaseRef(reader: Reader) {
+        synchronized(this) {
+            if (reader.refs > 0) reader.refs--
+            if (reader.refs == 0 && reader.stale) closeReader(reader)
+        }
+    }
+
+    /** Mark a handle stale; it is closed now unless a query still holds it. */
+    private fun releaseReader(id: String) {
+        synchronized(this) {
+            val reader = readers.remove(id) ?: return
+            reader.stale = true
+            if (reader.refs == 0) closeReader(reader)
+        }
+    }
+
+    private fun closeReader(reader: Reader) {
+        try {
+            if (reader.db.isOpen) reader.db.close()
+        } catch (_: Throwable) {
+        }
+    }
 
     // Structure, not meaning: 〔名〕 ❶ (1) ① and HTML/CSS leftovers.
     private val BRACKET_MARKER = Regex("[〔【\\[][^〕】\\]]{1,8}[〕】\\]]")
@@ -180,16 +219,23 @@ object ChineseIndex {
         }
 
         synchronized(this) {
-            readers.remove(id)?.db?.close()
+            releaseReader(id)
         }
-        if (target.exists() && !target.delete()) {
+        // Keep the previous index around until the new one is in place, so a
+        // failed rename leaves a usable index instead of none at all.
+        val backup = File(context.filesDir, fileName(id, ".old"))
+        if (backup.exists()) backup.delete()
+        val hadTarget = target.exists()
+        if (hadTarget && !target.renameTo(backup)) {
             build.delete()
             throw IOException("Cannot replace the existing Chinese index")
         }
         if (!build.renameTo(target)) {
             build.delete()
+            if (hadTarget) backup.renameTo(target)
             throw IOException("Cannot store the Chinese index")
         }
+        if (backup.exists()) backup.delete()
         return Stats(count, System.currentTimeMillis() - started)
     }
 
@@ -294,12 +340,23 @@ object ChineseIndex {
         for (id in ids) {
             if (out.size >= limit) break
             if (!exists(context, id)) continue
-            val reader = reader(path(context, id), id) ?: continue
-            for ((headword, snippet) in lookupOne(reader, query, limit - out.size)) {
-                if (out.size >= limit) break
-                // putAll() would let a lower-priority dictionary overwrite an
-                // earlier hit; keep the first one instead.
-                if (!out.containsKey(headword)) out[headword] = snippet
+            val file = path(context, id)
+            // The handle can go stale between reader() and pinning it, in which
+            // case reader() hands out a fresh one on the retry.
+            var handle = reader(file, id) ?: continue
+            if (!acquire(handle)) {
+                handle = reader(file, id) ?: continue
+                if (!acquire(handle)) continue
+            }
+            try {
+                for ((headword, snippet) in lookupOne(handle, query, limit - out.size)) {
+                    if (out.size >= limit) break
+                    // putAll() would let a lower-priority dictionary overwrite an
+                    // earlier hit; keep the first one instead.
+                    if (!out.containsKey(headword)) out[headword] = snippet
+                }
+            } finally {
+                releaseRef(handle)
             }
         }
         return out.map { Hit(it.key, it.value) }
@@ -373,7 +430,7 @@ object ChineseIndex {
             val c = try {
                 reader.db.rawQuery(
                     sql,
-                    arrayOf(unit, contains, contains, unitAt, contains, remaining.toString())
+                    arrayOf(unit, contains, unitAt, contains, contains, remaining.toString())
                 )
             } catch (_: Throwable) {
                 null
@@ -411,8 +468,8 @@ object ChineseIndex {
 
     private fun reader(p: String, id: String): Reader? = synchronized(this) {
         val hit = readers[id]
-        if (hit != null && hit.db.isOpen) return@synchronized hit
-        readers.remove(id)?.db?.close()
+        if (hit != null && !hit.stale && hit.db.isOpen) return@synchronized hit
+        releaseReader(id)
         return@synchronized try {
             val db = SQLiteDatabase.openDatabase(p, null, SQLiteDatabase.OPEN_READONLY)
             try {
@@ -456,7 +513,7 @@ object ChineseIndex {
 
     /** Close the read handle for one dictionary so a rebuilt file can be swapped in. */
     fun close(id: String) = synchronized(this) {
-        readers.remove(id)?.db?.close()
+        releaseReader(id)
     }
 
     /** Drop the index for a dictionary that is being replaced or removed. */

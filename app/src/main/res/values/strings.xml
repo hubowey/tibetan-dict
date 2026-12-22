@@ -110,6 +110,7 @@
     <string name="flashcards_empty">No flashcards yet</string>
     <string name="flashcards_none_due">No cards are due right now</string>
     <string name="flashcards_auto_add_hint">Successful searches and live cursor lookups are added automatically.</string>
+    <string name="flashcards_auto_record">Add successful lookups automatically</string>
     <string name="flashcard_front_label">Word</string>
     <string name="flashcard_back_label">Definition</string>
     <string name="flashcard_show_answer">Show definition</string>

@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
 import android.util.Log
+import com.hubowey.tibetandict.match.SegmentVocab
 import com.hubowey.tibetandict.util.AppLocale
 import java.io.File
 import java.io.IOException
@@ -199,10 +200,17 @@ object DictionaryManager {
         loader.execute {
             try {
                 val sources = enabled.map { loadBackend(app, it) }
-                val built = CompositeDictionarySource(sources)
+                val built = CompositeDictionarySource(sources, enabled.map { it.id })
                 synchronized(lock) {
                     composite = built
                     compositeKey = key
+                }
+                // Build the segmentation vocabulary here, on the loader thread,
+                // so no main-thread caller ever pays for the full headword scan.
+                try {
+                    SegmentVocab.get(built)
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Segment vocabulary warm-up failed", t)
                 }
                 maybeRebuildIndexes(app)
                 mainHandler.post { callback(built, null) }
@@ -323,7 +331,7 @@ object DictionaryManager {
         val enabled = installed(context).filter { it.enabled }
         if (enabled.isEmpty()) return null
         val sources = enabled.map { loadBackend(context, it) }
-        val built = CompositeDictionarySource(sources)
+        val built = CompositeDictionarySource(sources, enabled.map { it.id })
         synchronized(lock) {
             composite = built
             compositeKey = enabled.joinToString("|") { "${it.id}:${it.path}" }

@@ -21,6 +21,7 @@ import com.hubowey.tibetandict.data.FlashcardStore
 import com.hubowey.tibetandict.match.SegmentationSettings
 import com.hubowey.tibetandict.util.AppLocale
 import kotlinx.coroutines.runBlocking
+import java.util.concurrent.Executors
 
 /**
  * Reads caret text-selection events to show live Tibetan word definitions.
@@ -61,6 +62,11 @@ class TakeWordAccessibilityService : AccessibilityService() {
     private var pendingText = ""
     private var pendingCaret = 0
     private val caretTask = Runnable { processCaret(pendingText, pendingCaret) }
+    // One worker for every caret lookup. Starting a thread per caret move let
+    // fast cursor movement queue up lookups that all rendered afterwards.
+    private val queryExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "tap-caret-query")
+    }
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(AppLocale.wrap(newBase))
@@ -147,7 +153,10 @@ class TakeWordAccessibilityService : AccessibilityService() {
         if (word == lastWord) return
         lastWord = word
         val seq = caretSeq
-        Thread({
+        queryExecutor.execute {
+            // The caret moved on while this lookup was queued: drop it instead
+            // of running a query whose result can no longer be shown.
+            if (seq != caretSeq) return@execute
             val outcome = try {
                 runBlocking {
                     DictionaryQuery.query(this@TakeWordAccessibilityService, word, params)
@@ -156,6 +165,7 @@ class TakeWordAccessibilityService : AccessibilityService() {
                 Log.e(TAG, "Caret query failed", t)
                 null
             }
+            if (seq != caretSeq) return@execute
             val flashcardAnswer = outcome?.let {
                 FlashcardStore.answerFor(it, this@TakeWordAccessibilityService)
             }
@@ -164,7 +174,7 @@ class TakeWordAccessibilityService : AccessibilityService() {
                 if (isConnected && seq == caretSeq && SegmentationSettings.cursorMode(this)) {
                     if (flashcardAnswer != null) {
                         try {
-                            FlashcardStore.recordSearch(this, word, flashcardAnswer)
+                            FlashcardStore.recordSearchIfEnabled(this, word, flashcardAnswer)
                         } catch (t: Throwable) {
                             Log.e(TAG, "Unable to save cursor lookup flashcard", t)
                         }
@@ -172,7 +182,7 @@ class TakeWordAccessibilityService : AccessibilityService() {
                     showPopup(rendered)
                 }
             }
-        }, "tap-caret-query").start()
+        }
     }
 
     private fun showPopup(body: String) {
@@ -264,6 +274,7 @@ class TakeWordAccessibilityService : AccessibilityService() {
         isConnected = false
         handler.removeCallbacks(caretTask)
         removePopup()
+        queryExecutor.shutdownNow()
         super.onDestroy()
     }
 }

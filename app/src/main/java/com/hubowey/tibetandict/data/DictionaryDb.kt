@@ -58,6 +58,25 @@ class DictionaryDb(private val context: Context) : DictionarySource {
     data class Sense(val html: String, val plain: String)
     data class Entry(val headword: String, val senses: List<Sense>)
 
+    private fun sensesFor(wordIds: List<Long>): Map<Long, List<Sense>> {
+        if (wordIds.isEmpty()) return emptyMap()
+        val out = HashMap<Long, MutableList<Sense>>()
+        val placeholders = wordIds.joinToString(",") { "?" }
+        val c = db!!.rawQuery(
+            "SELECT word_id, html, plain FROM senses WHERE word_id IN ($placeholders)" +
+                " ORDER BY word_id, id",
+            wordIds.map { it.toString() }.toTypedArray()
+        )
+        c.use {
+            while (it.moveToNext()) {
+                out.getOrPut(it.getLong(0)) { mutableListOf() }
+                    .add(Sense(it.getString(1) ?: "", it.getString(2) ?: ""))
+            }
+        }
+        return out
+    }
+
+    @Suppress("unused")
     private fun sensesFor(wordId: Long): List<Sense> {
         val out = mutableListOf<Sense>()
         val c = db!!.rawQuery(
@@ -186,7 +205,9 @@ class DictionaryDb(private val context: Context) : DictionarySource {
             )
             c.use { while (it.moveToNext()) rows[it.getLong(0)] = it.getString(1) ?: "" }
         }
-        return rows.map { Entry(it.value, sensesFor(it.key)) }
+        // One query for every matched word instead of one query per word.
+        val senses = sensesFor(rows.keys.toList())
+        return rows.map { Entry(it.value, senses[it.key] ?: emptyList()) }
     }
 
     /** All headwords, used once to build the in-memory segmentation trie. */
