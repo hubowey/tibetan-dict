@@ -134,7 +134,7 @@ private val BOUND_FORMATIVES: Set<String> = (SUFFIXES + BARE_CASE_SUFFIXES).toSe
 
     private fun surface(syl: List<String>, start: Int, end: Int): String =
         if (end - start == 1) syl[start]
-        else syl.subList(start, end).joinToString(TSHEG)
+        else syl.subList(start, end).joinToString(TSHEG.toString())
 
     fun segment(
         sentence: String,
