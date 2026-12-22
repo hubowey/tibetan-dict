@@ -2,8 +2,9 @@ package com.hubowey.tibetandict.data
 
 /**
  * Common query interface implemented by both dictionary backends:
- *  - SqliteDictionary  (pre-converted .db, fastest)
- *  - MdxDictionary     (original .mdx via mdict4j, no conversion needed)
+ *  - DictionaryDb      (converted .db / custom glossary, fastest)
+ *  - MdxDictionary      (original .mdx via mdict4j, no conversion needed)
+ *  - CompositeDictionarySource (all enabled dictionaries in priority order)
  * The matcher only talks to this interface, so the import path is transparent.
  */
 interface DictionarySource {

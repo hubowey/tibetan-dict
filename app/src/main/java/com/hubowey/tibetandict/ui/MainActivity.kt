@@ -72,6 +72,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -318,6 +319,13 @@ class MainActivity : ComponentActivity() {
         // keeps the download window usable when the raw host is unreachable.
         LaunchedEffect(Unit) { catalog = DictionaryCatalog.load() }
 
+        // Shadow-index builds report their progress from a background loader;
+        // clear the observer when this screen leaves the composition.
+        DisposableEffect(Unit) {
+            DictionaryManager.setIndexProgressListener { indexProgress = it }
+            onDispose { DictionaryManager.setIndexProgressListener(null) }
+        }
+
         // Debounce typing, and re-run the query whenever the active dictionary
         // or a segmentation parameter changes. Any failure must reset the
         // loading flag, otherwise the search box stays on a spinner forever.
@@ -379,11 +387,7 @@ class MainActivity : ComponentActivity() {
             }
             importing = true
             indexProgress = 0
-            DictionaryManager.importAsync(
-                context,
-                uri,
-                onProgress = { indexProgress = it }
-            ) { source, error ->
+            DictionaryManager.importAsync(context, uri) { source, error ->
                 importing = false
                 indexProgress = 0
                 status = readStatus()
@@ -1144,11 +1148,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun readStatus(): String {
-        val file = DictionaryManager.importedFile(this)
-        return if (file != null) {
-            getString(R.string.import_current, file.name, file.length() / 1024 / 1024)
-        } else {
+        val enabled = DictionaryManager.installed(this).filter { it.enabled }
+        return if (enabled.isEmpty()) {
             getString(R.string.import_none)
+        } else {
+            getString(R.string.status_active, enabled.joinToString(" + ") { it.label })
         }
     }
 }

@@ -1,0 +1,77 @@
+package com.hubowey.tibetandict
+
+import com.hubowey.tibetandict.data.DictionaryDb
+import com.hubowey.tibetandict.data.DictionarySource
+import com.hubowey.tibetandict.match.SegmentVocab
+import com.hubowey.tibetandict.match.TibetanMatcher
+import com.hubowey.tibetandict.match.TibetanSegmenter
+import com.hubowey.tibetandict.tap.CursorWordPicker
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** JVM-level regression tests for the pure Tibetan text logic. */
+class LogicTest {
+
+    private val tsheg = '\u0f0b'
+
+    private fun stub(headwords: List<String> = emptyList()) = object : DictionarySource {
+        override val displayName = "stub"
+        override fun lookupExact(word: String): DictionaryDb.Entry? = null
+        override fun recallBySyllables(syllables: List<String>, limitPerSyllable: Int) =
+            emptySet<String>()
+        override fun recallByPrefix(word: String, limit: Int) = emptySet<String>()
+        override fun lookupChinese(text: String, limit: Int) = emptyList<DictionaryDb.Entry>()
+        override fun allHeadwords(): List<String> = headwords
+        override fun close() {}
+    }
+
+    @Test
+    fun longSentenceThresholdIsConsistent() {
+        assertFalse(TibetanSegmenter.isLongSentence("བཀྲ་ཤིས་བདེ་ལེགས"))
+        assertTrue(TibetanSegmenter.isLongSentence("ཀ་ཁ་ག་ང་ཅ་ཆ་ཇ"))
+        // A shad terminator makes even a short clause a sentence.
+        assertTrue(TibetanSegmenter.isLongSentence("བཀྲ་ཤིས།"))
+    }
+
+    @Test
+    fun similarityAndStemming() {
+        val matcher = TibetanMatcher(stub())
+        assertEquals(1.0, matcher.similarity("བཀྲ་ཤིས", "བཀྲ་ཤིས"), 0.0)
+        assertTrue(matcher.similarity("བཀྲ་ཤིས", "བཀྲ་ཤིས་བདེ་ལེགས") < 1.0)
+        assertEquals("བཀྲ་ཤིས", matcher.stem("བཀྲ་ཤིས་ཀྱི"))
+        assertEquals("བཀྲ", matcher.normalize(" བཀྲ་། "))
+    }
+
+    @Test
+    fun segmentationPrefersWholeDictionaryWords() {
+        val source = stub(listOf("བཀྲ་ཤིས", "བདེ་ལེགས"))
+        val segments = TibetanSegmenter.segment("བཀྲ་ཤིས་བདེ་ལེགས", source)
+        assertEquals(listOf("བཀྲ་ཤིས", "བདེ་ལེགས"), segments.map { it.text })
+        assertTrue(segments.all { it.kind == TibetanSegmenter.Kind.WORD })
+    }
+
+    @Test
+    fun frequentSyllablesArePenalizedLess() {
+        val vocab = SegmentVocab.Vocab(
+            setOf("བཀྲ་ཤིས"), mapOf("བཀྲ" to 25, "ཤིས" to 5)
+        )
+        assertTrue(vocab.oovPenalty("བཀྲ") > vocab.oovPenalty("ཤིས"))
+        assertTrue(vocab.oovPenalty("ཤིས") > vocab.oovPenalty("མེད"))
+    }
+
+    @Test
+    fun cursorFallbackJoinsWholeSyllables() {
+        val params = TibetanSegmenter.Params()
+        val text = "བཀྲ་ཤིས་བདེ་ལེགས"
+        val word = CursorWordPicker.pick(text, 0, null, params)
+        assertNotNull(word)
+        assertTrue(word!!.contains(tsheg))
+        assertNull(CursorWordPicker.pick("hello", 2, null, params))
+        assertNull(CursorWordPicker.pick("", 0, null, params))
+        assertNull(CursorWordPicker.pick("，。", 0, null, params))
+    }
+}

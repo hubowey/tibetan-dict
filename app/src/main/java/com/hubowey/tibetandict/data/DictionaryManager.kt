@@ -44,6 +44,10 @@ object DictionaryManager {
     private val lock = Any()
     private val indexScheduled = AtomicBoolean(false)
 
+    /** Main-thread observer for shadow-index builds (processed sense count, 0 = done). */
+    @Volatile
+    private var indexProgressListener: ((Int) -> Unit)? = null
+
     /** Open backends keyed by absolute file path, reused across enable toggles. */
     private val backendCache = HashMap<String, DictionarySource>()
     private var composite: CompositeDictionarySource? = null
@@ -115,7 +119,9 @@ object DictionaryManager {
             val list = entries(context).filter { it.id != item.id } +
                 InstalledDict(item.id, file.absolutePath, item.displayName(AppLocale.resolved(context)), true)
             saveEntries(context, list)
-            compositeKey = null
+            // A re-download may reuse the same path; never keep a backend that
+            // still holds the previous file's handles.
+            invalidateBackend(file.absolutePath)
             list
         }
 
@@ -124,17 +130,34 @@ object DictionaryManager {
         val list = entries(context)
         val victim = list.find { it.id == id }
         if (victim != null) {
-            backendCache.remove(victim.path)?.close()
+            invalidateBackend(victim.path)
             ChineseIndex.invalidate(context, id)
             File(victim.path).delete()
         }
         val next = list.filter { it.id != id }
         saveEntries(context, next)
-        compositeKey = null
         next
     }
 
+    /** Drop a cached backend and the composite that may still reference it. */
+    private fun invalidateBackend(path: String) {
+        try {
+            backendCache.remove(path)?.close()
+        } catch (_: Throwable) {
+        }
+        composite = null
+        compositeKey = null
+    }
+
     fun active(): DictionarySource? = synchronized(lock) { composite }
+
+    fun setIndexProgressListener(listener: ((Int) -> Unit)?) {
+        indexProgressListener = listener
+    }
+
+    private fun reportIndexProgress(count: Int) {
+        mainHandler.post { indexProgressListener?.invoke(count) }
+    }
 
     fun mdxPath(context: Context): String = File(context.filesDir, MDX_FILE).absolutePath
     fun dbPath(context: Context): String = File(context.filesDir, DB_FILE).absolutePath
@@ -195,25 +218,35 @@ object DictionaryManager {
             source
         }
 
-    /** Build a missing per-dictionary Chinese shadow index in the background. */
+    /** Build missing per-dictionary Chinese shadow indexes in the background. */
     private fun maybeRebuildIndexes(app: Context) {
         if (!indexScheduled.compareAndSet(false, true)) return
-        val enabled = installed(app).filter { it.enabled && !ChineseIndex.exists(app, it.id) }
-        if (enabled.isEmpty()) {
-            indexScheduled.set(false)
-            return
-        }
         loader.execute {
+            var builtAny = false
             try {
-                for (entry in enabled) {
-                    val source = synchronized(lock) { backendCache[entry.path] } ?: continue
-                    val stats = ChineseIndex.rebuild(app, entry.id, source)
-                    Log.i(TAG, "Chinese index ready for ${entry.id}: ${stats.senses} senses")
+                val pending = installed(app).filter {
+                    it.enabled && !ChineseIndex.exists(app, it.id)
                 }
-            } catch (t: Throwable) {
-                Log.e(TAG, "Chinese index rebuild failed", t)
+                for (entry in pending) {
+                    val source = synchronized(lock) { backendCache[entry.path] } ?: continue
+                    try {
+                        val stats = ChineseIndex.rebuild(app, entry.id, source) { count ->
+                            reportIndexProgress(count)
+                        }
+                        Log.i(TAG, "Chinese index ready for ${entry.id}: ${stats.senses} senses")
+                        builtAny = true
+                    } catch (t: Throwable) {
+                        Log.e(TAG, "Chinese index rebuild failed for ${entry.id}", t)
+                    }
+                }
             } finally {
+                reportIndexProgress(0)
                 indexScheduled.set(false)
+                // A dictionary enabled while this worker was running would be
+                // skipped by the compareAndSet above. Re-check once, but only
+                // after real progress so a broken dictionary cannot cause a
+                // tight retry loop.
+                if (builtAny) maybeRebuildIndexes(app)
             }
         }
     }
@@ -225,7 +258,6 @@ object DictionaryManager {
     fun importAsync(
         context: Context,
         uri: Uri,
-        onProgress: (Int) -> Unit = {},
         callback: (DictionarySource?, Throwable?) -> Unit
     ) {
         val app = context.applicationContext
@@ -240,6 +272,9 @@ object DictionaryManager {
                 }
                 ChineseIndex.invalidate(app, LOCAL_ID)
                 val result = ensureLoadedBlocking(app)
+                // Do not wait for the user to type a query before starting the
+                // shadow index; progress is delivered through the listener.
+                maybeRebuildIndexes(app)
                 mainHandler.post { callback(result, null) }
             } catch (t: Throwable) {
                 Log.e(TAG, "importAsync failed for $uri", t)
@@ -259,7 +294,9 @@ object DictionaryManager {
             compositeKey = null
         }
         ChineseIndex.invalidate(app, LOCAL_ID)
-        return ensureLoadedBlocking(app)
+        val result = ensureLoadedBlocking(app)
+        maybeRebuildIndexes(app)
+        return result
     }
 
     private fun ensureLoadedBlocking(context: Context): DictionarySource? {
@@ -329,6 +366,10 @@ object DictionaryManager {
             throw IOException("Cannot store the imported dictionary")
         }
         backup.delete()
+        // Both MDX and SQLite imports reuse a fixed path. Without dropping the
+        // cached backend, the next lookup would still read the old file's
+        // handles and return the previous dictionary's headwords.
+        synchronized(lock) { invalidateBackend(target.absolutePath) }
         return target.absolutePath to displayName
     }
 

@@ -168,14 +168,11 @@ object ChineseIndex {
     }
 
     /**
-     * Tiered recall: exact phrase, prefix, bigram phrase/prefix, then a LIKE
-     * fallback. Results are de-duplicated headword-first, so the strongest
-     * match always wins, and bm25 weights the plain column above the bigram
-     * column. Returns an empty list when no index exists.
-     */
-    /**
-     * Merge results from the indexes of all enabled dictionaries. Deduplicates
-     * by headword so the first (highest priority) dictionary wins.
+     * Merge results from the indexes of all enabled dictionaries. Each index
+     * uses tiered recall (exact phrase, prefix, bigram phrase/prefix, LIKE) with
+     * bm25 weighting the plain column above the bigram column. Deduplicates by
+     * headword so the first (highest priority) dictionary wins, and never
+     * exceeds [limit].
      */
     fun lookup(
         context: Context,
@@ -184,13 +181,18 @@ object ChineseIndex {
         ids: List<String> = emptyList()
     ): List<Hit> {
         val query = text.trim()
-        if (query.isEmpty()) return emptyList()
+        if (query.isEmpty() || limit <= 0) return emptyList()
         val out = linkedMapOf<String, String>()
         for (id in ids) {
             if (out.size >= limit) break
             if (!exists(context, id)) continue
             val reader = reader(path(context, id), id) ?: continue
-            out.putAll(lookupOne(reader, query, (limit - out.size).coerceAtLeast(1)))
+            for ((headword, snippet) in lookupOne(reader, query, limit - out.size)) {
+                if (out.size >= limit) break
+                // putAll() would let a lower-priority dictionary overwrite an
+                // earlier hit; keep the first one instead.
+                if (!out.containsKey(headword)) out[headword] = snippet
+            }
         }
         return out.map { Hit(it.key, it.value) }
     }
@@ -211,10 +213,21 @@ object ChineseIndex {
                          ORDER BY bm25(zh_fts, 10.0, 1.0) LIMIT $ftsBudget"""
             val phrase = escapeFts(query)
             val bi = bigrams(query)
-            val expressions = mutableListOf(phrase, "$phrase*")
-            // A single character matches bigrams starting with it; longer
-            // input matches its bigram sequence as one phrase.
-            expressions.add(if (bi == query) "plain_bi : $phrase*" else "plain_bi : ${escapeFts(bi)}")
+            // A quoted FTS5 phrase cannot take a trailing '*', so the old
+            // "\"phrase\"*" expression always failed and the prefix tier never
+            // returned anything. Use a bareword prefix token instead.
+            val expressions = mutableListOf(phrase)
+            prefixToken(query)?.let { expressions.add(it) }
+            // A single character matches bigrams starting with it, which needs
+            // a bareword prefix (an FTS5 quoted phrase cannot take a trailing
+            // '*'). Longer input matches its bigram sequence as one phrase.
+            expressions.add(
+                if (bi == query && query.length == 1 && isHan(query[0])) {
+                    "plain_bi : $query*"
+                } else {
+                    "plain_bi : ${escapeFts(bi)}"
+                }
+            )
             for (expr in expressions) {
                 if (out.size >= ftsBudget) break
                 val c = try {
@@ -238,8 +251,8 @@ object ChineseIndex {
             val remaining = limit - out.size
             val c = try {
                 reader.db.rawQuery(
-                    "SELECT headword, plain FROM zh WHERE plain LIKE ? LIMIT $remaining",
-                    arrayOf("%$query%")
+                    "SELECT headword, plain FROM zh WHERE plain LIKE ? ESCAPE '\\' LIMIT $remaining",
+                    arrayOf("%${escapeLike(query)}%")
                 )
             } catch (_: Throwable) {
                 null
@@ -316,6 +329,18 @@ object ChineseIndex {
     private fun isHan(c: Char): Boolean = c.code in 0x3400..0x9FFF
 
     private fun escapeFts(s: String) = "\"${s.replace("\"", "\"\"")}\""
+
+    /** Bareword prefix token: quoted FTS5 phrases cannot take a trailing '*'. */
+    private fun prefixToken(s: String): String? =
+        s.filter { it.isLetterOrDigit() }
+            .takeIf { it.isNotEmpty() }
+            ?.let { "$it*" }
+
+    /** Escape LIKE wildcards so user input is matched literally. */
+    private fun escapeLike(s: String) = s
+        .replace("\\", "\\\\")
+        .replace("%", "\\%")
+        .replace("_", "\\_")
 
     /** Short excerpt around the first occurrence, for the result card. */
     private fun snippet(plain: String, query: String): String {

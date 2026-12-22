@@ -42,6 +42,9 @@ dependencies {
     implementation 'androidx.core:core-ktx:1.13.1'
     implementation 'androidx.activity:activity-ktx:1.9.3'  // ActivityResultContracts (SAF import)
 
+    // Pure JVM tests for the script/segmentation logic that needs no device.
+    testImplementation 'junit:junit:4.13.2'
+
     // MDX parsing is compiled from local sources under io/github/eb4j/mdict.
     // The upstream mdict4j jar and its jackson/StAX dependencies are intentionally
     // NOT used: jackson-dataformat-xml needs javax.xml.stream, which Android does

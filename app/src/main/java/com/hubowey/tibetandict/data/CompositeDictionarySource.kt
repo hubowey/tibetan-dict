@@ -33,7 +33,14 @@ class CompositeDictionarySource(
         val out = linkedSetOf<String>()
         for (s in sources) {
             if (out.size >= limit) break
-            try { out.addAll(s.recallByPrefix(word, limit)) } catch (_: Throwable) {}
+            try {
+                // Each source only gets the remaining budget, otherwise N
+                // dictionaries would return N * limit candidates.
+                for (candidate in s.recallByPrefix(word, limit - out.size)) {
+                    out.add(candidate)
+                    if (out.size >= limit) break
+                }
+            } catch (_: Throwable) {}
         }
         return out
     }
@@ -43,7 +50,11 @@ class CompositeDictionarySource(
         val seen = HashSet<String>()
         for (s in sources) {
             if (out.size >= limit) break
-            val rows = try { s.lookupChinese(text, limit) } catch (_: Throwable) { emptyList() }
+            val rows = try {
+                s.lookupChinese(text, limit - out.size)
+            } catch (_: Throwable) {
+                emptyList()
+            }
             for (e in rows) {
                 if (seen.add(e.headword)) out.add(e)
                 if (out.size >= limit) break

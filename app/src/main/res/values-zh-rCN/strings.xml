@@ -21,7 +21,7 @@
     <string name="import_failed_detail">导入失败：%1$s</string>
     <string name="importing">正在导入并加载词典…</string>
     <string name="indexing">正在建立中文反查索引（已处理 %1$d 条释义）…</string>
-    <string name="import_current">当前词典：%1$s（%2$d MB）</string>
+    <string name="status_active">当前启用：%1$s</string>
     <string name="import_none">尚未导入词典。点击上方按钮从本地选择。</string>
     <string name="loading">正在查询…</string>
     <string name="load_failed_detail">词库加载失败：%1$s</string>

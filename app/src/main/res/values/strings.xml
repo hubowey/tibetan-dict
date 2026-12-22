@@ -21,7 +21,7 @@
     <string name="import_failed_detail">Import failed: %1$s</string>
     <string name="importing">Importing and loading the dictionary…</string>
     <string name="indexing">Building the Chinese reverse index (%1$d senses processed)…</string>
-    <string name="import_current">Current dictionary: %1$s (%2$d MB)</string>
+    <string name="status_active">Active: %1$s</string>
     <string name="import_none">No dictionary yet. Use the button above to pick a local file.</string>
     <string name="loading">Searching…</string>
     <string name="load_failed_detail">Could not load dictionary: %1$s</string>

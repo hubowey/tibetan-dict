@@ -75,6 +75,7 @@ class TakeWordAccessibilityService : AccessibilityService() {
     }
 
     private val handler = Handler(Looper.getMainLooper())
+    private val pickPending = java.util.concurrent.atomic.AtomicBoolean(false)
     private lateinit var wm: WindowManager
     private val prefs by lazy { getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
     private val palette by lazy { tapPalette(this) }
@@ -140,6 +141,7 @@ class TakeWordAccessibilityService : AccessibilityService() {
     }
 
     /** Read the node text and caret, then debounce the lookup on the main thread. */
+    @Suppress("DEPRECATION") // recycle() is required on pre-O devices
     private fun onCaretEvent(event: AccessibilityEvent) {
         // Do not overlay our own UI; the in-app search box already queries.
         if (event.packageName?.toString() == packageName) return
@@ -157,7 +159,7 @@ class TakeWordAccessibilityService : AccessibilityService() {
         }
         if (text == null) {
             text = try {
-                event.text?.joinToString("")
+                event.text.joinToString("")
             } catch (_: Throwable) {
                 null
             }
@@ -256,6 +258,7 @@ class TakeWordAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         isConnected = false
+        pickPending.set(false)
         handler.removeCallbacks(caretTask)
         exitPickMode()
         removeResult()
@@ -346,6 +349,7 @@ class TakeWordAccessibilityService : AccessibilityService() {
     }
 
     /** Read the tree once, on a worker thread; never poll in the background. */
+    @Suppress("DEPRECATION") // recycle() is required on pre-O devices
     private fun captureNodes(): List<TextNode> {
         val screen = Rect(
             0, 0, resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels
@@ -374,12 +378,22 @@ class TakeWordAccessibilityService : AccessibilityService() {
             try {
                 collect(root, screen, nodes)
             } catch (_: Throwable) {
+            } finally {
+                // Roots are our own references; release them on pre-O devices
+                // just like the children collected from them.
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                    try {
+                        root.recycle()
+                    } catch (_: Throwable) {
+                    }
+                }
             }
         }
         val seen = HashSet<String>()
         return nodes.filter { seen.add(it.text + "|" + it.bounds.flattenToString()) }
     }
 
+    @Suppress("DEPRECATION") // recycle() is required on pre-O devices
     private fun collect(node: AccessibilityNodeInfo?, screen: Rect, out: MutableList<TextNode>) {
         if (node == null || out.size >= MAX_NODES) return
         val bounds = Rect()
@@ -439,7 +453,9 @@ class TakeWordAccessibilityService : AccessibilityService() {
     }
 
     private fun enterPickMode() {
-        if (inPickMode) return
+        // A second tap while the tree is still being captured must not install
+        // two overlays and leak the first one.
+        if (inPickMode || !pickPending.compareAndSet(false, true)) return
         removeResult()
         removePopup()
         Thread({
@@ -450,6 +466,7 @@ class TakeWordAccessibilityService : AccessibilityService() {
                 emptyList()
             }
             handler.post {
+                pickPending.set(false)
                 if (!isConnected) return@post
                 if (nodes.isEmpty()) {
                     showResult("", getString(R.string.tap_no_text))

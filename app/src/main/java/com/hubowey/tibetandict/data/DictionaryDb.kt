@@ -102,8 +102,8 @@ class DictionaryDb(private val context: Context) : DictionarySource {
                          JOIN words w ON w.id=f.rowid WHERE f.syl MATCH ? LIMIT $limitPerSyllable"""
                 args = arrayOf(escapeFts(s))
             } else {
-                sql = "SELECT headword FROM words WHERE syl LIKE ? LIMIT $limitPerSyllable"
-                args = arrayOf("%$s%")
+                sql = "SELECT headword FROM words WHERE syl LIKE ? ESCAPE '\\' LIMIT $limitPerSyllable"
+                args = arrayOf("%${escapeLike(s)}%")
             }
             val c = db!!.rawQuery(sql, args)
             c.use { while (it.moveToNext()) it.getString(0)?.let(out::add) }
@@ -114,23 +114,38 @@ class DictionaryDb(private val context: Context) : DictionarySource {
     /** Prefix recall: full words beginning with the user's partial input. */
     override fun recallByPrefix(word: String, limit: Int): Set<String> {
         val compact = word.replace(TSHEG.toString(), "")
-        val sql: String
-        val args: Array<String>
+        val out = linkedSetOf<String>()
         if (ftsAvailable) {
-            sql = "SELECT headword FROM words_fts WHERE words_fts MATCH ? LIMIT $limit"
-            // Quote the phrase so a stray double quote in the input cannot
-            // break the FTS5 expression and silently kill candidate recall.
-            args = arrayOf("${escapeFts(compact)}*")
-        } else {
-            sql = "SELECT headword FROM words WHERE compact LIKE ? LIMIT $limit"
-            args = arrayOf("$compact%")
+            // An FTS5 quoted phrase cannot take a trailing '*', so the previous
+            // "\"compact\"*" expression always threw and silently killed this
+            // whole recall tier. Use a bareword prefix token instead.
+            val expr = prefixToken(compact)
+            if (expr != null) {
+                val c = try {
+                    db?.rawQuery(
+                        "SELECT headword FROM words_fts WHERE words_fts MATCH ? LIMIT $limit",
+                        arrayOf(expr)
+                    )
+                } catch (_: Throwable) {
+                    null
+                }
+                c?.use { while (it.moveToNext() && out.size < limit) it.getString(0)?.let(out::add) }
+            }
         }
-        val c = db!!.rawQuery(sql, args)
-        return c.use {
-            val s = linkedSetOf<String>()
-            while (it.moveToNext()) it.getString(0)?.let(s::add)
-            s
+        // LIKE is both the no-FTS5 path and a safety net for inputs whose
+        // characters the tokenizer cannot express as a prefix token.
+        if (out.size < limit) {
+            val c = try {
+                db?.rawQuery(
+                    "SELECT headword FROM words WHERE compact LIKE ? ESCAPE '\\' LIMIT ${limit - out.size}",
+                    arrayOf("${escapeLike(compact)}%")
+                )
+            } catch (_: Throwable) {
+                null
+            }
+            c?.use { while (it.moveToNext() && out.size < limit) it.getString(0)?.let(out::add) }
         }
+        return out
     }
 
     /** Reverse lookup: Chinese meaning -> Tibetan headwords. */
@@ -141,9 +156,9 @@ class DictionaryDb(private val context: Context) : DictionarySource {
                         JOIN senses s ON s.id=f.rowid
                         JOIN words w ON w.id=s.word_id
                         WHERE senses_fts MATCH ? LIMIT $limit"""
-            // Exact phrase first; a prefix expression then catches partial input
+            // Exact phrase first; a bareword prefix then catches partial input
             // (unicode61 keeps consecutive CJK characters in one token).
-            val expressions = listOf(escapeFts(text), "${escapeFts(text)}*")
+            val expressions = listOfNotNull(escapeFts(text), prefixToken(text))
             for (expr in expressions) {
                 if (rows.size >= limit) break
                 val c = try { db!!.rawQuery(sql, arrayOf(expr)) } catch (_: Throwable) { continue }
@@ -157,8 +172,8 @@ class DictionaryDb(private val context: Context) : DictionarySource {
             val c = db!!.rawQuery(
                 """SELECT w.id, w.headword FROM senses s
                    JOIN words w ON w.id=s.word_id
-                   WHERE s.plain LIKE ? LIMIT $limit""",
-                arrayOf("%$text%")
+                   WHERE s.plain LIKE ? ESCAPE '\\' LIMIT $limit""",
+                arrayOf("%${escapeLike(text)}%")
             )
             c.use { while (it.moveToNext()) rows[it.getLong(0)] = it.getString(1) ?: "" }
         }
@@ -193,5 +208,17 @@ class DictionaryDb(private val context: Context) : DictionarySource {
     companion object {
         const val TSHEG = '\u0f0b'  // Tibetan tsheg (་), syllable delimiter
         private fun escapeFts(s: String) = "\"${s.replace("\"", "\"\"")}\""
+
+        /** Bareword prefix token: quoted FTS5 phrases cannot take a trailing '*'. */
+        private fun prefixToken(s: String): String? =
+            s.filter { it.isLetterOrDigit() || it.code in 0x0F00..0x0FFF }
+                .takeIf { it.isNotEmpty() }
+                ?.let { "$it*" }
+
+        /** Escape LIKE wildcards so user input is matched literally. */
+        private fun escapeLike(s: String) = s
+            .replace("\\", "\\\\")
+            .replace("%", "\\%")
+            .replace("_", "\\_")
     }
 }

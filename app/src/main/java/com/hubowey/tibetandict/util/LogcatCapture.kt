@@ -22,7 +22,11 @@ import java.util.Locale
 object LogcatCapture {
 
     private const val LEVEL_LETTERS = "VDIWEFS"
-    private val LOG_REGEX = Regex("(.{14}) (.{5,}?) (.{1,5}) (.{1,5}) (.) (.+?): (.+)")
+    // -v epoch prints either a millisecond (14 chars) or a microsecond
+    // (17 chars) timestamp depending on the device. A fixed-width group made
+    // every microsecond line fail to parse, so the time and uid fields are
+    // read as non-whitespace tokens and parsed separately.
+    private val LOG_REGEX = Regex("(\\S+) (\\S+) (.{1,5}) (.{1,5}) (.) (.+?): (.+)")
     private val MULTI_USER_UID_REGEX = Regex("u(.+?).*a(.+)")
     // SimpleDateFormat is not thread-safe; exports can run from several
     // callers at once, so keep one formatter per thread.
