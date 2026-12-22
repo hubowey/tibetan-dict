@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Book
@@ -744,27 +745,41 @@ class MainActivity : ComponentActivity() {
                 // animating -- the shape of that interaction is what took the
                 // settings tab down.
                 val modes = TibetanSegmenter.Granularity.entries
+                // Every segment shares one capsule shape, one height and an even
+                // weight. SegmentedButtonDefaults.itemShape flattens the middle
+                // item into a square and the selected one grows a check mark, so
+                // the row used to render three buttons with different widths,
+                // different heights and different corner radii.
+                val segmentShape = RoundedCornerShape(percent = 50)
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                     modes.forEachIndexed { index, mode ->
                         SegmentedButton(
                             selected = params.granularity == mode,
                             onClick = { onParams(params.copy(granularity = mode)) },
-                            shape = SegmentedButtonDefaults.itemShape(
-                                index = index,
-                                count = modes.size
-                            )
-                        ) {
-                            Text(
-                                when (mode) {
-                                    TibetanSegmenter.Granularity.COARSE ->
-                                        stringResource(R.string.granularity_coarse)
-                                    TibetanSegmenter.Granularity.PRECISE ->
-                                        stringResource(R.string.granularity_precise)
-                                    TibetanSegmenter.Granularity.FINE ->
-                                        stringResource(R.string.granularity_fine)
-                                }
-                            )
-                        }
+                            shape = segmentShape,
+                            icon = {},
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(
+                                    start = if (index == 0) 0.dp else 4.dp,
+                                    end = if (index == modes.lastIndex) 0.dp else 4.dp
+                                )
+                                .height(44.dp),
+                            label = {
+                                Text(
+                                    text = when (mode) {
+                                        TibetanSegmenter.Granularity.COARSE ->
+                                            stringResource(R.string.granularity_coarse)
+                                        TibetanSegmenter.Granularity.PRECISE ->
+                                            stringResource(R.string.granularity_precise)
+                                        TibetanSegmenter.Granularity.FINE ->
+                                            stringResource(R.string.granularity_fine)
+                                    },
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        )
                     }
                 }
                 Spacer(Modifier.height(10.dp))
