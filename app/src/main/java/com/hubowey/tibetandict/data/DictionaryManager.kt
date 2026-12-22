@@ -113,7 +113,7 @@ object DictionaryManager {
     fun registerDownload(context: Context, item: CatalogItem, file: File): List<InstalledDict> =
         synchronized(lock) {
             val list = entries(context).filter { it.id != item.id } +
-                InstalledDict(item.id, file.absolutePath, item.displayName(AppLocale.current(context)), true)
+                InstalledDict(item.id, file.absolutePath, item.displayName(AppLocale.resolved(context)), true)
             saveEntries(context, list)
             compositeKey = null
             list

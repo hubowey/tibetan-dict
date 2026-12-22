@@ -102,6 +102,13 @@
 
     <string name="language_title">Language</string>
     <string name="language_switch">Change language</string>
-    <string name="language_dialog_hint">Applies to the whole app, including the text-selection menu and on-screen lookup.</string>
+    <string name="language_dialog_hint">By default the app follows the system language. You can pin English or Simplified Chinese here instead; the choice applies to the whole app, including the text-selection menu and on-screen lookup.</string>
+    <string name="language_follow_system">Follow system</string>
     <string name="language_close">Close</string>
+
+    <string name="about_title">About</string>
+    <string name="about_intro">Tibetan Dictionary is an offline, on-device dictionary app. Import or download .mdx / .db / .tsv dictionaries, translate selected text in any app, pick words on screen with the accessibility bubble, segment long Tibetan sentences, and look up Chinese definitions. No account, OCR, overlay permission or root is needed; exported logs contain only this app\'s own output.</string>
+    <string name="about_github">GitHub repository</string>
+    <string name="about_close">Close</string>
+    <string name="about_open_failed">No browser available to open the link</string>
 </resources>

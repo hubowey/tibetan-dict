@@ -51,6 +51,11 @@ fun LanguageDialog(
                 )
                 Spacer(Modifier.height(12.dp))
                 AppLocale.options.forEach { option ->
+                    val label = if (option.tag == AppLocale.SYSTEM) {
+                        stringResource(R.string.language_follow_system)
+                    } else {
+                        option.label
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -62,7 +67,7 @@ fun LanguageDialog(
                             selected = option.tag == current,
                             onClick = { onSelect(option.tag) }
                         )
-                        Text(option.label, style = MaterialTheme.typography.bodyLarge)
+                        Text(label, style = MaterialTheme.typography.bodyLarge)
                     }
                 }
                 Spacer(Modifier.height(8.dp))

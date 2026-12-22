@@ -59,7 +59,7 @@ fun DictionaryLibraryCard(
     catalog: DictionaryCatalogData? = null
 ) {
     val enabled = library.count { it.enabled }
-    val localeTag = AppLocale.current(LocalContext.current)
+    val localeTag = AppLocale.resolved(LocalContext.current)
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = expressiveMorphShape(enabled > 0),
@@ -179,7 +179,7 @@ fun DictionaryDownloadDialog(
                     ) {
                         Column(Modifier.weight(1f)) {
                             Text(
-                                item.displayName(AppLocale.current(context)),
+                                item.displayName(AppLocale.resolved(context)),
                                 style = MaterialTheme.typography.titleMedium
                             )
                             Text(

@@ -41,6 +41,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ImportContacts
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AssistChip
@@ -119,6 +120,10 @@ import kotlinx.coroutines.withContext
  * thread. No storage permission is required (SAF).
  */
 class MainActivity : ComponentActivity() {
+
+    companion object {
+        private const val REPOSITORY_URL = "https://github.com/hubowey/tibetan-dict"
+    }
 
     private var tapConnected by mutableStateOf(false)
 
@@ -307,6 +312,7 @@ class MainActivity : ComponentActivity() {
         var catalog by remember { mutableStateOf<DictionaryCatalogData?>(null) }
         var showDownload by remember { mutableStateOf(!DictionaryManager.hasAny(context)) }
         var showLanguageDialog by remember { mutableStateOf(false) }
+        var showAbout by remember { mutableStateOf(false) }
 
         // The catalog is a tiny JSON file in the repository; a bundled fallback
         // keeps the download window usable when the raw host is unreachable.
@@ -417,6 +423,12 @@ class MainActivity : ComponentActivity() {
                             Icon(
                                 Icons.Filled.Language,
                                 contentDescription = stringResource(R.string.language_switch)
+                            )
+                        }
+                        IconButton(onClick = { showAbout = true }) {
+                            Icon(
+                                Icons.Filled.Info,
+                                contentDescription = stringResource(R.string.about_title)
                             )
                         }
                     }
@@ -604,6 +616,25 @@ class MainActivity : ComponentActivity() {
                                 }
                             },
                             onDismiss = { showLanguageDialog = false }
+                        )
+                    }
+
+                    if (showAbout) {
+                        AboutDialog(
+                            onDismiss = { showAbout = false },
+                            onOpenRepository = {
+                                try {
+                                    startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse(REPOSITORY_URL))
+                                    )
+                                } catch (_: Exception) {
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar(
+                                            context.getString(R.string.about_open_failed)
+                                        )
+                                    }
+                                }
+                            }
                         )
                     }
 
