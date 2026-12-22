@@ -49,8 +49,6 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ButtonGroup
-import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ContainedLoadingIndicator
@@ -58,7 +56,10 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -67,14 +68,12 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
-import androidx.compose.material3.rememberSliderState
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -179,20 +178,28 @@ class MainActivity : ComponentActivity() {
         val subtitle = stringResource(R.string.splash_subtitle)
         val tagline = stringResource(R.string.splash_tagline)
 
-        // Reveal one whole syllable at a time: stepping through UTF-16 code
-        // units would split Tibetan combining marks into broken glyphs.
+        // Reveal the title one grapheme cluster at a time so the splash really
+        // looks like someone typing it. Two earlier versions were wrong:
+        // stepping UTF-16 code units split Tibetan stacking marks into broken
+        // glyphs, and stepping whole syllables (with a tsheg/shad only every
+        // few frames) finished the line in under half a second, which reads as
+        // "no typing animation at all".
         val steps = remember(title) {
-            val out = mutableListOf<String>()
-            val sb = StringBuilder()
-            for (c in title) {
-                sb.append(c)
-                if (c == '\u0f0b' || c == '\u0f0d') {
-                    out.add(sb.toString())
-                    sb.setLength(0)
+            val clusters = mutableListOf<String>()
+            try {
+                val iterator = java.text.BreakIterator.getCharacterInstance()
+                iterator.setText(title)
+                var start = iterator.first()
+                var end = iterator.next()
+                while (end != java.text.BreakIterator.DONE) {
+                    clusters.add(title.substring(start, end))
+                    start = end
+                    end = iterator.next()
                 }
+            } catch (_: Throwable) {
+                clusters.clear()
             }
-            if (sb.isNotEmpty()) out.add(sb.toString())
-            out
+            if (clusters.size > 1) clusters else title.map { it.toString() }
         }
         var typedCount by remember { mutableIntStateOf(0) }
         var entered by remember { mutableStateOf(false) }
@@ -217,11 +224,16 @@ class MainActivity : ComponentActivity() {
 
         LaunchedEffect(Unit) {
             entered = true
+            // A short beat before the first keystroke, then one glyph per beat.
+            // Syllable boundaries (tsheg / shad) get a longer beat, the way a
+            // person typing Tibetan pauses between syllables.
+            delay(320L)
             for (i in 1..steps.size) {
-                delay(115L)
                 typedCount = i
+                val last = steps[i - 1].lastOrNull()
+                delay(if (last == '\u0f0b' || last == '\u0f0d') 260L else 165L)
             }
-            delay(650L)
+            delay(950L)
             onFinished()
         }
 
@@ -517,7 +529,15 @@ class MainActivity : ComponentActivity() {
                         TapServiceCard(
                             enabled = tapConnected,
                             onOpenSettings = {
-                                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                                // Guarded: some OEM builds ship without the
+                                // accessibility settings activity, and an
+                                // unguarded startActivity there took the app
+                                // down from the settings tab.
+                                try {
+                                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                                } catch (_: Throwable) {
+                                    // The card keeps showing its own state.
+                                }
                             }
                         )
                         SegmentationPanel(
@@ -714,47 +734,34 @@ class MainActivity : ComponentActivity() {
                     color = MaterialTheme.colorScheme.primary
                 )
                 Spacer(Modifier.height(6.dp))
-                // Connected button group: checked and pressed states morph into
-                // different shapes and the pressed item springs wider, the
-                // signature interaction of Material 3 Expressive.
+                // Stable segmented buttons. The previous Expressive button
+                // group animated the width of every item from inside the group
+                // (ButtonGroup.customItem + Modifier.animateWidth), which meant
+                // the group had to re-measure children whose size was still
+                // animating -- the shape of that interaction is what took the
+                // settings tab down.
                 val modes = TibetanSegmenter.Granularity.entries
-                val interactions = modes.map { remember { MutableInteractionSource() } }
-                ButtonGroup(
-                    overflowIndicator = { },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                     modes.forEachIndexed { index, mode ->
-                        val interaction = interactions[index]
-                        customItem(
-                            {
-                                ToggleButton(
-                                    checked = params.granularity == mode,
-                                    onCheckedChange = {
-                                        onParams(params.copy(granularity = mode))
-                                    },
-                                    shapes = when (index) {
-                                        0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                                        modes.lastIndex ->
-                                            ButtonGroupDefaults.connectedTrailingButtonShapes()
-                                        else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-                                    },
-                                    modifier = Modifier.animateWidth(interaction),
-                                    interactionSource = interaction
-                                ) {
-                                    Text(
-                                        when (mode) {
-                                            TibetanSegmenter.Granularity.COARSE ->
-                                                stringResource(R.string.granularity_coarse)
-                                            TibetanSegmenter.Granularity.PRECISE ->
-                                                stringResource(R.string.granularity_precise)
-                                            TibetanSegmenter.Granularity.FINE ->
-                                                stringResource(R.string.granularity_fine)
-                                        }
-                                    )
+                        SegmentedButton(
+                            selected = params.granularity == mode,
+                            onClick = { onParams(params.copy(granularity = mode)) },
+                            shape = SegmentedButtonDefaults.itemShape(
+                                index = index,
+                                count = modes.size
+                            )
+                        ) {
+                            Text(
+                                when (mode) {
+                                    TibetanSegmenter.Granularity.COARSE ->
+                                        stringResource(R.string.granularity_coarse)
+                                    TibetanSegmenter.Granularity.PRECISE ->
+                                        stringResource(R.string.granularity_precise)
+                                    TibetanSegmenter.Granularity.FINE ->
+                                        stringResource(R.string.granularity_fine)
                                 }
-                            },
-                            { }
-                        )
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.height(10.dp))
@@ -765,31 +772,31 @@ class MainActivity : ComponentActivity() {
                     ),
                     style = MaterialTheme.typography.bodyMedium
                 )
-                // Expressive slider: the thumb morphs while pressed and the
-                // track renders the M3 stop indicator.
-                val biasState = rememberSliderState(
-                    params.longWordBias.toFloat(),
-                    0,
-                    SegmentationSettings.MIN_BIAS..SegmentationSettings.MAX_BIAS
-                )
+                // Plain Slider overloads: rememberSliderState was fed a value
+                // that was not aligned to the requested step count, and the
+                // slider state is what resolved the drag position on every
+                // recomposition, so drawing the panel could throw before the
+                // first frame was even shown.
                 Slider(
-                    state = biasState,
-                    onValueChange = { onParams(params.copy(longWordBias = it.toDouble())) }
+                    value = params.longWordBias.toFloat()
+                        .coerceIn(SegmentationSettings.MIN_BIAS, SegmentationSettings.MAX_BIAS),
+                    onValueChange = { onParams(params.copy(longWordBias = it.toDouble())) },
+                    valueRange = SegmentationSettings.MIN_BIAS..SegmentationSettings.MAX_BIAS
                 )
                 Text(
                     stringResource(R.string.settings_max_syllables, params.maxSyllables),
                     style = MaterialTheme.typography.bodyMedium
                 )
-                val maxState = rememberSliderState(
-                    params.maxSyllables.toFloat(),
-                    SegmentationSettings.MAX_SYLLABLES -
-                        SegmentationSettings.MIN_SYLLABLES - 1,
-                    SegmentationSettings.MIN_SYLLABLES.toFloat()..
-                        SegmentationSettings.MAX_SYLLABLES.toFloat()
-                )
                 Slider(
-                    state = maxState,
-                    onValueChange = { onParams(params.copy(maxSyllables = it.toInt())) }
+                    value = params.maxSyllables.toFloat().coerceIn(
+                        SegmentationSettings.MIN_SYLLABLES.toFloat(),
+                        SegmentationSettings.MAX_SYLLABLES.toFloat()
+                    ),
+                    onValueChange = { onParams(params.copy(maxSyllables = it.toInt())) },
+                    valueRange = SegmentationSettings.MIN_SYLLABLES.toFloat()..
+                        SegmentationSettings.MAX_SYLLABLES.toFloat(),
+                    steps = SegmentationSettings.MAX_SYLLABLES -
+                        SegmentationSettings.MIN_SYLLABLES - 1
                 )
                 Spacer(Modifier.height(4.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1225,9 +1232,12 @@ class MainActivity : ComponentActivity() {
                         )
                     ) + fadeOut(animationSpec = MaterialTheme.motionScheme.fastEffectsSpec())
                 ) {
-                    // Expressive wavy progress: the amplitude and wavelength
-                    // animate constantly while the index is being built.
-                    LinearWavyProgressIndicator(
+                    // Stable progress bar. The Expressive wavy variant keeps a
+                    // constantly changing amplitude/wavelength alive inside a
+                    // container whose height animates in from zero, which is
+                    // where the settings tab used to die while the Chinese
+                    // reverse index was being built.
+                    LinearProgressIndicator(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(top = 12.dp)

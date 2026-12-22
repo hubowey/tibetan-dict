@@ -46,7 +46,11 @@ object DictionaryQuery {
      */
     private suspend fun loadedSource(context: Context): DictionarySource? =
         try {
-            withTimeout(12_000L) {
+            // 30s: the first load parses the whole MDX index on a phone. When
+            // this timed out the query was answered with "dictionary
+            // unavailable", which the user experiences as "no entry is ever
+            // found" rather than as a loading problem.
+            withTimeout(30_000L) {
                 suspendCancellableCoroutine { cont ->
                     DictionaryManager.ensureLoaded(context) { source, _ ->
                         if (cont.isActive) cont.resume(source)

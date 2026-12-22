@@ -45,6 +45,13 @@ object DictionaryManager {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val lock = Any()
     private val indexScheduled = AtomicBoolean(false)
+    // Index building and warm-up must not share the loader thread: a rebuild
+    // walks the whole dictionary, and while it ran on "dict-loader" every
+    // ensureLoaded() call queued behind it, so queries timed out and the user
+    // saw an empty result list for as long as the build lasted.
+    private val indexWorker = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "dict-index").apply { isDaemon = true }
+    }
 
     /** Main-thread observer for build progress; [INDEX_READY] signals a completed rebuild. */
     @Volatile
@@ -210,7 +217,17 @@ object DictionaryManager {
         synchronized(lock) {
             backendCache[entry.path]?.let { return@synchronized it }
             val source: DictionarySource = if (entry.path.endsWith(".mdx", ignoreCase = true)) {
-                MdxDictionary(entry.path)
+                MdxDictionary(entry.path).also { mdx ->
+                    // Build the compact map in the background instead of on the
+                    // first query that misses.
+                    indexWorker.execute {
+                        try {
+                            mdx.warmUp()
+                        } catch (t: Throwable) {
+                            Log.w(TAG, "Warm-up failed for ${entry.path}", t)
+                        }
+                    }
+                }
             } else {
                 DictionaryDb(context).also { db ->
                     if (!db.open(entry.path)) throw IOException("Cannot open SQLite dictionary")
@@ -223,7 +240,7 @@ object DictionaryManager {
     /** Build missing per-dictionary Chinese shadow indexes in the background. */
     private fun maybeRebuildIndexes(app: Context) {
         if (!indexScheduled.compareAndSet(false, true)) return
-        loader.execute {
+        indexWorker.execute {
             var builtAny = false
             try {
                 val pending = installed(app).filter {

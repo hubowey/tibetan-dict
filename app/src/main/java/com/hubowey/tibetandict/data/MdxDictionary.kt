@@ -32,8 +32,13 @@ class MdxDictionary(private val path: String) : DictionarySource {
         // All 34 Tibetan root letters, used to enumerate the full headword list.
         private const val TIBETAN_LETTERS = "ཀཁགངཅཆཇཉཏཐདནཔཕབམཙཚཛཞཟའཡརལཤསཧཨ"
         // Bound Chinese reverse lookup: MDX has no definition index, so scanning
-        // is inherently linear. Cap it to keep the UI responsive.
-        private const val REVERSE_SCAN_LIMIT = 2000
+        // is inherently linear. The 2000-entry cap that used to live here walked
+        // less than 3% of the headwords, so almost every Chinese query came back
+        // empty. Scan further, but keep a wall-clock budget so the UI stays
+        // responsive; once the shadow index in ChineseIndex is ready the query
+        // path never reaches this fallback at all.
+        private const val REVERSE_SCAN_LIMIT = 12_000
+        private const val REVERSE_SCAN_BUDGET_MS = 2_500L
         // Many MDX dictionaries embed a stylesheet in every article; dropping
         // only the tags leaves texts like "p{margin:0}" in the plain definition.
         private val STYLE_BLOCK = Regex("(?is)<(style|script|head)\\b[^>]*>.*?</\\1>")
@@ -108,7 +113,11 @@ class MdxDictionary(private val path: String) : DictionarySource {
         if (exact != null) return exact
         val compactHit = entryOf(compact)
         if (compactHit != null) return compactHit
-        val resolved = compactMap()[compact]
+        // Never build the compact map on the query path: it enumerates every
+        // headword (~78k) and was previously triggered by the first miss, so a
+        // single "no such word" lookup took seconds and looked like a hang.
+        // It is only consulted once warmUp() has finished in the background.
+        val resolved = compactToHeadword?.get(compact)
         if (resolved != null) return entryOf(resolved)
         return null
     }
@@ -123,12 +132,25 @@ class MdxDictionary(private val path: String) : DictionarySource {
     }
 
     override fun recallByPrefix(word: String, limit: Int): Set<String> {
-        val compact = word.replace(TSHEG.toString(), "")
-        val entries = dict.getEntriesPredictive(compact) ?: return emptySet()
         val out = linkedSetOf<String>()
-        for (e in entries) {
-            out.add(e.key)
-            if (out.size >= limit) break
+        // mdict4j indexes headwords verbatim, tsheg included. Only probing the
+        // tsheg-free form (the previous behaviour) meant every input that
+        // spanned more than one syllable -- i.e. almost every real query --
+        // searched for a key that cannot exist in the index and returned
+        // nothing, so the suggestion list stayed empty.
+        val compact = word.replace(TSHEG.toString(), "")
+        val probes = linkedSetOf(word, compact, word + TSHEG)
+        for (probe in probes) {
+            if (probe.isEmpty() || out.size >= limit) continue
+            val entries = try {
+                dict.getEntriesPredictive(probe)
+            } catch (_: Throwable) {
+                null
+            } ?: continue
+            for (e in entries) {
+                out.add(e.key)
+                if (out.size >= limit) break
+            }
         }
         return out
     }
@@ -139,10 +161,13 @@ class MdxDictionary(private val path: String) : DictionarySource {
      * of articles as an approximation; import the .db for full reverse lookup.
      */
     override fun lookupChinese(text: String, limit: Int): List<DictionaryDb.Entry> {
+        if (text.isEmpty()) return emptyList()
         val out = mutableListOf<DictionaryDb.Entry>()
+        val deadline = System.currentTimeMillis() + REVERSE_SCAN_BUDGET_MS
         var scanned = 0
         for (hw in allHeadwordsCached()) {
             if (scanned >= REVERSE_SCAN_LIMIT || out.size >= limit) break
+            if (System.currentTimeMillis() > deadline) break
             scanned++
             val articles = dict.readArticles(hw) ?: continue
             for (a in articles) {
