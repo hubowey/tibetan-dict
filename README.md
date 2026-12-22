@@ -2,12 +2,12 @@
 
 [![CI](https://github.com/hubowey/tibetan-dict/actions/workflows/ci.yml/badge.svg)](https://github.com/hubowey/tibetan-dict/actions/workflows/ci.yml)
 
-An offline, on-device Tibetan–Chinese dictionary for Android. It reads MDX
-dictionaries straight from your phone, segments long Tibetan sentences into
-words, looks words up live under the cursor **in any other app**, reverse
-searches Tibetan from a Chinese definition, and quietly turns your successful
-lookups into spaced-repetition flashcards. No account, no OCR, no overlay
-permission, no root, and no query ever leaves the device.
+An offline, on-device Tibetan dictionary for Android. Import your own MDX or
+SQLite dictionaries, segment long Tibetan sentences into words, look words up
+live under the cursor **in any other app**, search headwords by a definition
+written in the target language, and let successful lookups turn into
+spaced-repetition flashcards. No account, no OCR, no overlay permission, no
+root, and no query ever leaves the device.
 
 [中文说明](README.zh-CN.md)
 
@@ -15,10 +15,10 @@ permission, no root, and no query ever leaves the device.
 
 | | |
 | --- | --- |
-| **On-device dictionaries** | Import `.mdx`, `.db` or your own `.tsv` / `.csv` / `.txt` glossary. Nothing is uploaded; the shipped catalogue can be downloaded once and then works offline. |
+| **Bring your own dictionaries** | Import `.mdx`, `.db` or a `.tsv` / `.csv` / `.txt` glossary from local storage. Nothing is uploaded and no dictionary data is bundled with the app. |
 | **Live cursor lookup** | Enable the accessibility service once and a small card shows the definition of the Tibetan phrase under the caret while you read or type in other apps. |
 | **Real segmentation** | A syllable-level Aho-Corasick automaton plus longest-coverage dynamic programming splits `བོད་ཀྱི་སྐད་ཡིག` into `བོད་ཀྱི` / `སྐད་ཡིག` instead of guessing at fixed granularity. |
-| **Chinese → Tibetan** | Type 水 or 月亮 and get the Tibetan headwords whose senses contain it, ranked by sense rather than by whole-entry match. |
+| **Reverse lookup** | Type a word in the target language and get the Tibetan headwords whose senses contain it, ranked by sense rather than by whole-entry match. |
 | **Multiple dictionaries** | Enable several dictionaries at once; their results are merged and grouped per dictionary. |
 | **Flashcards** | Successful searches and cursor lookups become cards with a simple spaced-repetition schedule. Recording can be turned off. |
 | **Tolerant matching** | Exact → stem → "did you mean" → similar words, so a missing tsheg or a wrong case particle still finds the entry. |
@@ -27,9 +27,9 @@ permission, no root, and no query ever leaves the device.
 
 ### 1. Search in both directions
 
-Type Tibetan to get headword results; type Chinese to reverse search. Input is
-detected automatically, and the result header tells you which direction ran
-(`Tibetan → Chinese` / `Chinese → Tibetan`). Results are ranked in tiers:
+Search by Tibetan to get headword results, or by a word in the target language
+to reverse search definitions. The input language is detected automatically and
+the result header tells you which direction ran. Results are ranked in tiers:
 
 | Tier | Meaning |
 | --- | --- |
@@ -37,7 +37,7 @@ detected automatically, and the result header tells you which direction ran
 | Stem match | Case particles and fused endings were stripped to reach the headword. |
 | Did you mean | No exact entry; the closest headword by syllable distance is offered. |
 | Similar words | Neighbouring headwords that share syllables. |
-| Chinese reverse lookup | Only for Chinese input: senses containing the query, ranked by sense position. |
+| Reverse lookup | Only for target-language input: senses containing the query, ranked by sense position. |
 
 ### 2. Segment long sentences
 
@@ -72,13 +72,12 @@ front, definition on the back). Cards have a due date and an interval that grows
 when you mark them as remembered, and the list is capped so the store cannot
 grow without bound. The automatic recording switch is in Settings.
 
-### 6. Dictionary library
+### 6. Manage several dictionaries
 
-The app ships a catalogue with a Tibetan–Chinese dictionary (藏汉大辞典,
-78,608 entries, ~8 MB). Downloads are checksum verified and can be removed or
-re-enabled at any time; at least one dictionary always stays enabled. Local
-imports (`MDX`, SQLite `.db`, or tab separated glossary text) live next to the
-downloaded ones.
+Dictionaries you import are listed in the library, where each one can be enabled,
+disabled or removed; enabled dictionaries are queried together and their hits are
+grouped per dictionary. At least one dictionary always stays enabled, so lookups
+keep working while you swap them around.
 
 ### 7. Language and diagnostics
 
@@ -105,15 +104,20 @@ CI (`.github/workflows/ci.yml`) runs the unit tests and builds a debug APK on
 every push and pull request to `master`. `.github/workflows/android.yml` builds a
 release APK on demand and publishes it as a GitHub release for `v*` tags.
 
-## Dictionary data
+## Adding a dictionary
 
-- `dictionaries/catalog.json` describes the dictionaries the app can download,
-  including size, entry count and SHA-256.
-- `dictionaries/tibetan-chinese.mdx` is the bundled Tibetan–Chinese dictionary.
-- `tools/build_dict.py` is the converter that turns an MDX file into the SQLite
-  schema used at runtime (`words`, `senses`, FTS5 index, syllable column). It
-  expects `mdict_utils` and is meant for regenerating the shipped data, not for
-  building the app.
+Imports accept three shapes:
+
+- `.mdx` — an MDict dictionary; headwords and senses are converted on import.
+- `.db` — the SQLite schema produced by `tools/build_dict.py`.
+- `.tsv` / `.csv` / `.txt` — a UTF-8 glossary, one entry per line, headword and
+  definition separated by a tab; repeated headwords are merged into multiple
+  senses.
+
+`tools/build_dict.py` is the converter that turns an MDX file into the runtime
+schema (`words`, `senses`, an FTS5 index and a syllable column). It expects
+`mdict_utils` and is meant for preparing dictionary data ahead of time, not for
+building the app.
 
 Dictionary content belongs to its respective authors; check the terms of the
 source dictionary before redistributing it.
@@ -122,7 +126,7 @@ source dictionary before redistributing it.
 
 | Path | Contents |
 | --- | --- |
-| `app/src/main/java/.../data` | Dictionary sources (MDX, SQLite), query and tier ranking, Chinese reverse index, flashcard store, downloads and glossary import. |
+| `app/src/main/java/.../data` | Dictionary sources (MDX, SQLite), query and tier ranking, reverse-lookup index, flashcard store and glossary import. |
 | `app/src/main/java/.../match` | Syllable automaton, longest-coverage segmenter, vocabulary cache, tolerant matcher, segmentation settings. |
 | `app/src/main/java/.../tap` | Accessibility service, caret word picker, popup card and its palette. |
 | `app/src/main/java/.../ui` | Compose screens: search, flashcards, settings, dictionary library, about, language dialog, text-selection entry point. |
@@ -131,15 +135,16 @@ source dictionary before redistributing it.
 
 ## Privacy
 
-- Dictionary lookups run entirely on the device. There is no analytics and no
-  account.
-- Network access is used only to download dictionaries listed in the catalogue.
+- Lookups, imports and flashcards run entirely on the device. There is no
+  analytics and no account.
+- Nothing on the lookup path uses the network; the `INTERNET` permission is
+  declared only for optional dictionary fetching, so a purely local setup stays
+  fully offline.
 - The accessibility service reads the focused text field's text and caret
   position and nothing else; the text is never stored or transmitted.
 - The app's own logs are exported locally only when you ask for it.
 
 ## License
 
-This repository does not currently ship a `LICENSE` file. The bundled
-dictionary content is credited to its original sources; contact the repository
-owner before redistributing the app or its data.
+This repository does not currently ship a `LICENSE` file. Contact the repository
+owner before redistributing the app.
