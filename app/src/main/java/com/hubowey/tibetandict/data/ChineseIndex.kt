@@ -144,7 +144,7 @@ object ChineseIndex {
                         insert.clearBindings()
                         insert.bindLong(1, rowId++)
                         insert.bindString(2, headword)
-                        insert.bindLong(3, count)
+                        insert.bindLong(3, count.toLong())
                         insert.bindString(4, gloss)
                         insert.bindString(5, bigrams(gloss))
                         insert.bindString(6, plain)
