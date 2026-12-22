@@ -12,23 +12,26 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Owns the active dictionary backend and handles importing a dictionary from
- * a local file (SAF Uri) into app-private storage.
+ * Owns the dictionary library: downloaded dictionaries plus one locally
+ * imported dictionary, each with an enable flag. [active] always returns a
+ * [CompositeDictionarySource] over the enabled ones, so callers keep working
+ * with the single [DictionarySource] interface.
  *
- * Heavy work (file copy + index load) always runs on a background thread.
- * The loaded source is cached at process scope so re-opening an activity never
- * re-parses the dictionary. All failures are reported as [Throwable] because
- * Android's missing optional classes raise Error, not Exception.
+ * Loading and index builds always run on background threads; the composite is
+ * cached at process scope so reopening an activity never re-parses an MDX file.
  */
 object DictionaryManager {
 
     private const val TAG = "DictManager"
+    private const val PREFS = "dictionary_library"
+    private const val KEY_INSTALLED = "installed"
+    private const val KEY_ENABLED = "enabled"
 
     private const val MDX_FILE = "dictionary.mdx"
     private const val DB_FILE = "dict.db"
     private const val BUILD_DB_FILE = "dict.db.build"
+    const val LOCAL_ID = "local"
 
-    /** Entry counts of the most recent custom glossary import, for the UI. */
     @Volatile
     var lastImportStats: GlossaryImporter.Stats? = null
         private set
@@ -37,71 +40,186 @@ object DictionaryManager {
         Thread(r, "dict-loader").apply { isDaemon = true }
     }
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val indexLock = Any()
+    private val lock = Any()
     private val indexScheduled = AtomicBoolean(false)
 
-    @Volatile
-    private var source: DictionarySource? = null
+    /** Open backends keyed by absolute file path, reused across enable toggles. */
+    private val backendCache = HashMap<String, DictionarySource>()
+    private var composite: CompositeDictionarySource? = null
+    private var compositeKey: String? = null
 
-    @Volatile
-    private var loadedPath: String? = null
+    data class InstalledDict(
+        val id: String,
+        val path: String,
+        val label: String,
+        val enabled: Boolean
+    )
 
-    /** The cached source, if one is loaded. Never performs heavy work. */
-    fun active(): DictionarySource? = source
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    private fun entries(context: Context): List<InstalledDict> {
+        val raw = prefs(context).getString(KEY_INSTALLED, "") ?: ""
+        val enabled = enabledIds(context).toSet()
+        val parsed = raw.lines().mapNotNull { line ->
+            val parts = line.split("|", limit = 3)
+            if (parts.size != 3 || parts[0].isBlank() || !File(parts[1]).isFile) return@mapNotNull null
+            InstalledDict(parts[0], parts[1], parts[2], parts[0] in enabled)
+        }.toMutableList()
+        // Migrate a dictionary imported before the library existed, so an
+        // upgrade never hides an already working dictionary.
+        if (parsed.none { it.id == LOCAL_ID }) {
+            val legacy = listOf(MDX_FILE, DB_FILE)
+                .map { File(context.filesDir, it) }
+                .firstOrNull { it.isFile }
+            if (legacy != null) {
+                parsed.add(InstalledDict(LOCAL_ID, legacy.absolutePath, legacy.name, true))
+                saveEntries(context, parsed)
+            }
+        }
+        return parsed
+    }
+
+    private fun saveEntries(context: Context, list: List<InstalledDict>) {
+        val installed = list.joinToString("\n") { "${it.id}|${it.path}|${it.label}" }
+        val enabled = list.filter { it.enabled }.joinToString(",") { it.id }
+        prefs(context).edit()
+            .putString(KEY_INSTALLED, installed)
+            .putString(KEY_ENABLED, enabled)
+            .apply()
+    }
+
+    fun installed(context: Context): List<InstalledDict> = synchronized(lock) { entries(context) }
+
+    fun enabledIds(context: Context): List<String> =
+        (prefs(context).getString(KEY_ENABLED, "") ?: "")
+            .split(",").map { it.trim() }.filter { it.isNotEmpty() }
+
+    fun hasAny(context: Context): Boolean = installed(context).isNotEmpty()
+
+    fun isEnabled(context: Context, id: String): Boolean = id in enabledIds(context)
+
+    /** Toggle one dictionary. Returns the resulting library state. */
+    fun setEnabled(context: Context, id: String, on: Boolean): List<InstalledDict> = synchronized(lock) {
+        val list = entries(context).map { if (it.id == id) it.copy(enabled = on) else it }
+        saveEntries(context, list)
+        // Force a fresh composite on the next ensureLoaded call.
+        compositeKey = null
+        list
+    }
+
+    /** Register a verified download as an enabled dictionary. */
+    fun registerDownload(context: Context, item: CatalogItem, file: File): List<InstalledDict> =
+        synchronized(lock) {
+            val list = entries(context).filter { it.id != item.id } +
+                InstalledDict(item.id, file.absolutePath, item.name, true)
+            saveEntries(context, list)
+            compositeKey = null
+            list
+        }
+
+    /** Remove a downloaded dictionary and its index; local imports are kept. */
+    fun remove(context: Context, id: String): List<InstalledDict> = synchronized(lock) {
+        val list = entries(context)
+        val victim = list.find { it.id == id }
+        if (victim != null) {
+            backendCache.remove(victim.path)?.close()
+            ChineseIndex.invalidate(context, id)
+            File(victim.path).delete()
+        }
+        val next = list.filter { it.id != id }
+        saveEntries(context, next)
+        compositeKey = null
+        next
+    }
+
+    fun active(): DictionarySource? = synchronized(lock) { composite }
 
     fun mdxPath(context: Context): String = File(context.filesDir, MDX_FILE).absolutePath
     fun dbPath(context: Context): String = File(context.filesDir, DB_FILE).absolutePath
 
-    /** Which dictionary file (if any) is currently present. */
-    fun importedFile(context: Context): File? {
-        val mdx = File(context.filesDir, MDX_FILE)
-        val db = File(context.filesDir, DB_FILE)
-        return when {
-            mdx.exists() -> mdx
-            db.exists() -> db
-            else -> null
-        }
-    }
-
-    private fun currentPath(context: Context): String? = importedFile(context)?.absolutePath
+    /** First installed file, kept for the status card and legacy callers. */
+    fun importedFile(context: Context): File? = installed(context).firstOrNull()?.let { File(it.path) }
 
     /**
-     * Ensure a dictionary is loaded, without blocking the caller's thread.
-     * When the cached source already matches the on-disk file, [callback] fires
-     * immediately on the calling thread; otherwise loading happens in the
-     * background and [callback] is posted to the main thread.
+     * Ensure every enabled dictionary is loaded, without blocking the caller.
+     * When the cached composite matches the current library, [callback] fires
+     * immediately; otherwise loading happens in the background.
      */
     fun ensureLoaded(
         context: Context,
         callback: (DictionarySource?, Throwable?) -> Unit
     ) {
         val app = context.applicationContext
-        val path = currentPath(app)
-        val cached = source
-        if (cached != null && path != null && path == loadedPath) {
-            maybeRebuildIndex(app, cached)
-            callback(cached, null)
+        val enabled = installed(app).filter { it.enabled }
+        if (enabled.isEmpty()) {
+            callback(null, null)
             return
         }
-        if (path == null) {
-            callback(null, null)
+        val key = enabled.joinToString("|") { "${it.id}:${it.path}" }
+        val cached = synchronized(lock) { if (compositeKey == key) composite else null }
+        if (cached != null) {
+            maybeRebuildIndexes(app)
+            callback(cached, null)
             return
         }
         loader.execute {
             try {
-                val loaded = loadBlocking(app, path)
-                maybeRebuildIndex(app, loaded)
-                mainHandler.post { callback(loaded, null) }
+                val sources = enabled.map { loadBackend(app, it) }
+                val built = CompositeDictionarySource(sources)
+                synchronized(lock) {
+                    composite = built
+                    compositeKey = key
+                }
+                maybeRebuildIndexes(app)
+                mainHandler.post { callback(built, null) }
             } catch (t: Throwable) {
-                Log.e(TAG, "ensureLoaded failed for $path", t)
+                Log.e(TAG, "ensureLoaded failed", t)
                 mainHandler.post { callback(null, t) }
             }
         }
     }
 
+    private fun loadBackend(context: Context, entry: InstalledDict): DictionarySource =
+        synchronized(lock) {
+            backendCache[entry.path]?.let { return@synchronized it }
+            val source: DictionarySource = if (entry.path.endsWith(".mdx", ignoreCase = true)) {
+                MdxDictionary(entry.path)
+            } else {
+                DictionaryDb(context).also { db ->
+                    if (!db.open(entry.path)) throw IOException("Cannot open SQLite dictionary")
+                }
+            }
+            backendCache[entry.path] = source
+            source
+        }
+
+    /** Build a missing per-dictionary Chinese shadow index in the background. */
+    private fun maybeRebuildIndexes(app: Context) {
+        if (!indexScheduled.compareAndSet(false, true)) return
+        val enabled = installed(app).filter { it.enabled && !ChineseIndex.exists(app, it.id) }
+        if (enabled.isEmpty()) {
+            indexScheduled.set(false)
+            return
+        }
+        loader.execute {
+            try {
+                for (entry in enabled) {
+                    val source = synchronized(lock) { backendCache[entry.path] } ?: continue
+                    val stats = ChineseIndex.rebuild(app, entry.id, source)
+                    Log.i(TAG, "Chinese index ready for ${entry.id}: ${stats.senses} senses")
+                }
+            } catch (t: Throwable) {
+                Log.e(TAG, "Chinese index rebuild failed", t)
+            } finally {
+                indexScheduled.set(false)
+            }
+        }
+    }
+
     /**
-     * Copy the file behind [uri] into app-private storage, then open it.
-     * Runs fully in the background; [callback] is delivered on the main thread.
+     * Copy the file behind [uri] into app-private storage and register it as
+     * the (single) locally imported dictionary. Enabled alongside downloads.
      */
     fun importAsync(
         context: Context,
@@ -112,20 +230,16 @@ object DictionaryManager {
         val app = context.applicationContext
         loader.execute {
             try {
-                copyToPrivate(app, uri)
-                val path = currentPath(app)
-                    ?: throw IOException("Imported file is missing")
-                val loaded = loadBlocking(app, path)
-                // Build the Chinese shadow index before reporting success, so a
-                // reverse lookup right after import already has full coverage.
-                // A failure here must not fail the import itself: the backend's
-                // built-in reverse lookup remains as a fallback.
-                try {
-                    buildIndex(app, loaded) { n -> mainHandler.post { onProgress(n) } }
-                } catch (t: Throwable) {
-                    Log.e(TAG, "Chinese index rebuild failed, import continues", t)
+                val (path, label) = copyToPrivate(app, uri)
+                synchronized(lock) {
+                    val list = entries(app).filter { it.id != LOCAL_ID } +
+                        InstalledDict(LOCAL_ID, path, label, true)
+                    saveEntries(app, list)
+                    compositeKey = null
                 }
-                mainHandler.post { callback(loaded, null) }
+                ChineseIndex.invalidate(app, LOCAL_ID)
+                val result = ensureLoadedBlocking(app)
+                mainHandler.post { callback(result, null) }
             } catch (t: Throwable) {
                 Log.e(TAG, "importAsync failed for $uri", t)
                 mainHandler.post { callback(null, t) }
@@ -133,40 +247,36 @@ object DictionaryManager {
         }
     }
 
-    /** Serialize index builds; both the import path and ensureLoaded may ask. */
-    private fun buildIndex(
-        app: Context,
-        source: DictionarySource,
-        onProgress: (Int) -> Unit = {}
-    ) = synchronized(indexLock) { ChineseIndex.rebuild(app, source, onProgress) }
-
-    /** Lazily build a missing index (e.g. after an upgrade), never blocking. */
-    private fun maybeRebuildIndex(app: Context, source: DictionarySource) {
-        if (ChineseIndex.exists(app) || !indexScheduled.compareAndSet(false, true)) return
-        loader.execute {
-            try {
-                val stats = buildIndex(app, source)
-                Log.i(
-                    TAG,
-                    "Chinese index ready: ${stats.senses} senses in ${stats.elapsedMs}ms"
-                )
-            } catch (t: Throwable) {
-                Log.e(TAG, "Chinese index rebuild failed", t)
-            } finally {
-                indexScheduled.set(false)
-            }
-        }
-    }
-
-    /** Synchronous import kept for callers that already run off the main thread. */
+    /** Synchronous import kept for callers already running off the main thread. */
     fun import(context: Context, uri: Uri): DictionarySource? {
         val app = context.applicationContext
-        copyToPrivate(app, uri)
-        val path = currentPath(app) ?: return null
-        return loadBlocking(app, path)
+        val (path, label) = copyToPrivate(app, uri)
+        synchronized(lock) {
+            val list = entries(app).filter { it.id != LOCAL_ID } +
+                InstalledDict(LOCAL_ID, path, label, true)
+            saveEntries(app, list)
+            compositeKey = null
+        }
+        ChineseIndex.invalidate(app, LOCAL_ID)
+        return ensureLoadedBlocking(app)
     }
 
-    private fun copyToPrivate(context: Context, uri: Uri) {
+    private fun ensureLoadedBlocking(context: Context): DictionarySource? {
+        val enabled = installed(context).filter { it.enabled }
+        if (enabled.isEmpty()) return null
+        val sources = enabled.map { loadBackend(context, it) }
+        val built = CompositeDictionarySource(sources)
+        synchronized(lock) {
+            composite = built
+            compositeKey = enabled.joinToString("|") { "${it.id}:${it.path}" }
+        }
+        return built
+    }
+
+    private enum class Kind { MDX, DB, GLOSSARY }
+
+    /** Returns the installed absolute path and a display label. */
+    private fun copyToPrivate(context: Context, uri: Uri): Pair<String, String> {
         val displayName = context.contentResolver.query(uri, null, null, null, null)?.use { c ->
             val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
             if (idx >= 0 && c.moveToFirst()) c.getString(idx) else null
@@ -186,8 +296,6 @@ object DictionaryManager {
         val tmp = File(context.filesDir, if (kind == Kind.GLOSSARY) BUILD_DB_FILE else "${target.name}.tmp")
 
         if (kind == Kind.GLOSSARY) {
-            // Build the SQLite database locally from the word list; the source
-            // text is never stored, so the active dictionary stays one file.
             try {
                 lastImportStats = context.contentResolver.openInputStream(uri)?.use { input ->
                     GlossaryImporter.convert(input, tmp)
@@ -204,8 +312,7 @@ object DictionaryManager {
         }
 
         // Reversible replacement: move the old file aside first, promote the
-        // temp file, then drop the backup. A failed rename restores the old
-        // dictionary instead of leaving the app with no dictionary at all.
+        // temp file, then drop the backup.
         val backup = File(context.filesDir, "${target.name}.bak")
         if (backup.exists() && !backup.delete()) {
             tmp.delete()
@@ -221,57 +328,18 @@ object DictionaryManager {
             throw IOException("Cannot store the imported dictionary")
         }
         backup.delete()
-
-        // Only one format is active at a time; the freshest import wins.
-        val other = File(context.filesDir, if (target.name == MDX_FILE) DB_FILE else MDX_FILE)
-        if (other.exists()) other.delete()
-
-        // A shadow index belongs to exactly one dictionary; never pair a new
-        // dictionary with a stale index.
-        ChineseIndex.invalidate(context)
-
-        synchronized(this) {
-            source?.close()
-            source = null
-            loadedPath = null
-        }
+        return target.absolutePath to displayName
     }
 
-    private enum class Kind { MDX, DB, GLOSSARY }
-
-    private fun loadBlocking(context: Context, path: String): DictionarySource {
-        synchronized(this) {
-            if (source != null && path == loadedPath) return source!!
-        }
-        val candidate: DictionarySource = try {
-            if (path.endsWith(".mdx", ignoreCase = true)) {
-                MdxDictionary(path)
-            } else {
-                DictionaryDb(context).also { db ->
-                    if (!db.open(path)) throw IOException("Cannot open SQLite dictionary")
-                }
-            }
-        } catch (t: Throwable) {
-            synchronized(this) {
-                source = null
-                loadedPath = null
-            }
-            throw t
-        }
-        synchronized(this) {
-            source?.close()
-            source = candidate
-            loadedPath = path
-        }
-        return candidate
-    }
-
-    /** Release the cached source (e.g. when the process is going away). */
+    /** Release every cached backend (e.g. when the process is going away). */
     fun close() {
-        synchronized(this) {
-            source?.close()
-            source = null
-            loadedPath = null
+        synchronized(lock) {
+            for (s in backendCache.values) {
+                try { s.close() } catch (_: Throwable) {}
+            }
+            backendCache.clear()
+            composite = null
+            compositeKey = null
         }
     }
 }

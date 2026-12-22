@@ -77,7 +77,7 @@ object DictionaryQuery {
             // granularity and bm25 ordering. Fall back to the backend's
             // built-in reverse lookup if the index has not been built yet.
             val indexed = try {
-                ChineseIndex.lookup(context, text, 40)
+                ChineseIndex.lookup(context, text, 40, DictionaryManager.enabledIds(context))
             } catch (_: Throwable) {
                 emptyList()
             }

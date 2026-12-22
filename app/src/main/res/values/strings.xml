@@ -80,4 +80,23 @@
     <string name="tap_cursor_title">光标取词</string>
     <string name="tap_cursor_empty">光标处未识别到藏文词组</string>
     <string name="tap_service_desc_cursor">读取屏幕上的文字，用于显示藏汉词典释义。仅在光标移动或你点击悬浮球进入取词模式时读取；不联网、不保存、不上传，不用于其他用途。</string>
+
+    <string name="library_title">词典库</string>
+    <string name="library_enabled_count">已启用 %1$d 部</string>
+    <string name="library_empty">尚未安装词典，点击下方下载</string>
+    <string name="library_download_more">下载更多词典</string>
+    <string name="library_local">本地导入</string>
+    <string name="library_remove">移除词典</string>
+    <string name="library_size">%1$.1f MB · %2$d 条</string>
+    <string name="library_dialog_title">下载词典</string>
+    <string name="library_dialog_hint">首次使用需要下载词典。之后可在「词典库」里启用或停用任意一部，多部词典会一起查询。</string>
+    <string name="library_download">下载</string>
+    <string name="library_downloaded">已安装</string>
+    <string name="library_later">稍后</string>
+    <string name="library_phase_connecting">正在连接…</string>
+    <string name="library_phase_downloading">正在下载… %1$d%%</string>
+    <string name="library_phase_verifying">正在校验…</string>
+    <string name="library_failed">下载失败：%1$s</string>
+    <string name="library_enabled_changed">已更新启用的词典</string>
+    <string name="library_all_off">请至少启用一部词典</string>
 </resources>

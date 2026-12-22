@@ -27,8 +27,6 @@ import kotlin.math.min
 object ChineseIndex {
 
     private const val TAG = "ChineseIndex"
-    private const val FILE = "chinese_index.db"
-    private const val BUILD_FILE = "chinese_index.db.build"
     private const val BATCH = 5000
     private const val SCHEMA_VERSION = "1"
 
@@ -39,11 +37,15 @@ object ChineseIndex {
 
     private data class Reader(val db: SQLiteDatabase, val fts: Boolean)
 
-    @Volatile
-    private var cached: Reader? = null
+    /** One read handle per dictionary, so toggling a dictionary never rebuilds another's index. */
+    private val readers = HashMap<String, Reader>()
 
-    fun path(context: Context): String = File(context.filesDir, FILE).absolutePath
-    fun exists(context: Context): Boolean = File(context.filesDir, FILE).isFile
+    /** Sanitize an id used as part of a file name. */
+    private fun fileName(id: String, suffix: String = ""): String =
+        "chinese_index_" + id.replace(Regex("[^A-Za-z0-9_-]"), "_") + suffix + ".db"
+
+    fun path(context: Context, id: String): String = File(context.filesDir, fileName(id)).absolutePath
+    fun exists(context: Context, id: String): Boolean = File(context.filesDir, fileName(id)).isFile
 
     /**
      * Rebuild the index into a temporary file and atomically replace the old
@@ -52,12 +54,13 @@ object ChineseIndex {
      */
     fun rebuild(
         context: Context,
+        id: String,
         source: DictionarySource,
         onProgress: (Int) -> Unit = {}
     ): Stats {
         val started = System.currentTimeMillis()
-        val build = File(context.filesDir, BUILD_FILE)
-        val target = File(context.filesDir, FILE)
+        val build = File(context.filesDir, fileName(id, ".build"))
+        val target = File(context.filesDir, fileName(id))
         if (build.exists() && !build.delete()) {
             throw IOException("Cannot replace the existing index build file")
         }
@@ -131,8 +134,7 @@ object ChineseIndex {
         }
 
         synchronized(this) {
-            cached?.db?.close()
-            cached = null
+            readers.remove(id)?.db?.close()
         }
         if (target.exists() && !target.delete()) {
             build.delete()
@@ -171,10 +173,29 @@ object ChineseIndex {
      * match always wins, and bm25 weights the plain column above the bigram
      * column. Returns an empty list when no index exists.
      */
-    fun lookup(context: Context, text: String, limit: Int = 40): List<Hit> {
+    /**
+     * Merge results from the indexes of all enabled dictionaries. Deduplicates
+     * by headword so the first (highest priority) dictionary wins.
+     */
+    fun lookup(
+        context: Context,
+        text: String,
+        limit: Int = 40,
+        ids: List<String> = emptyList()
+    ): List<Hit> {
         val query = text.trim()
-        if (query.isEmpty() || !exists(context)) return emptyList()
-        val reader = reader(path(context)) ?: return emptyList()
+        if (query.isEmpty()) return emptyList()
+        val out = linkedMapOf<String, String>()
+        for (id in ids) {
+            if (out.size >= limit) break
+            if (!exists(context, id)) continue
+            val reader = reader(path(context, id), id) ?: continue
+            out.putAll(lookupOne(reader, query, (limit - out.size).coerceAtLeast(1)))
+        }
+        return out.map { Hit(it.key, it.value) }
+    }
+
+    private fun lookupOne(reader: Reader, query: String, limit: Int): Map<String, String> {
         val out = linkedMapOf<String, String>()
 
         if (reader.fts) {
@@ -230,13 +251,13 @@ object ChineseIndex {
                 }
             }
         }
-        return out.map { Hit(it.key, it.value) }
+        return out
     }
 
-    private fun reader(p: String): Reader? = synchronized(this) {
-        val hit = cached
+    private fun reader(p: String, id: String): Reader? = synchronized(this) {
+        val hit = readers[id]
         if (hit != null && hit.db.isOpen) return@synchronized hit
-        cached = null
+        readers.remove(id)?.db?.close()
         return@synchronized try {
             val db = SQLiteDatabase.openDatabase(p, null, SQLiteDatabase.OPEN_READONLY)
             val fts = try {
@@ -247,24 +268,23 @@ object ChineseIndex {
             } catch (_: Throwable) {
                 false
             }
-            Reader(db, fts).also { cached = it }
+            Reader(db, fts).also { readers[id] = it }
         } catch (t: Throwable) {
             Log.w(TAG, "Cannot open Chinese index", t)
             null
         }
     }
 
-    /** Close the cached read handle so a rebuilt file can be swapped in. */
-    fun close() = synchronized(this) {
-        cached?.db?.close()
-        cached = null
+    /** Close the read handle for one dictionary so a rebuilt file can be swapped in. */
+    fun close(id: String) = synchronized(this) {
+        readers.remove(id)?.db?.close()
     }
 
-    /** Drop the index when the active dictionary changes. */
-    fun invalidate(context: Context) {
-        close()
-        File(context.filesDir, FILE).delete()
-        File(context.filesDir, BUILD_FILE).delete()
+    /** Drop the index for a dictionary that is being replaced or removed. */
+    fun invalidate(context: Context, id: String) {
+        close(id)
+        File(context.filesDir, fileName(id)).delete()
+        File(context.filesDir, fileName(id, ".build")).delete()
     }
 
     /** Split CJK runs into overlapping space-separated bigrams. */

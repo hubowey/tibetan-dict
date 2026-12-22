@@ -1,0 +1,287 @@
+package com.hubowey.tibetandict.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import com.hubowey.tibetandict.R
+import com.hubowey.tibetandict.data.CatalogItem
+import com.hubowey.tibetandict.data.DictionaryCatalogData
+import com.hubowey.tibetandict.data.DictionaryDownloader
+import com.hubowey.tibetandict.data.DictionaryManager
+import com.hubowey.tibetandict.ui.theme.expressiveMorphShape
+import kotlinx.coroutines.launch
+
+/**
+ * Card that lists every installed dictionary with its enable switch. Several
+ * dictionaries can be on at once; the query layer receives them as one
+ * CompositeDictionarySource, so no rebuild is needed when a switch changes.
+ */
+@Composable
+fun DictionaryLibraryCard(
+    library: List<DictionaryManager.InstalledDict>,
+    onToggle: (String, Boolean) -> Unit,
+    onRemove: (String) -> Unit,
+    onDownloadMore: () -> Unit
+) {
+    val enabled = library.count { it.enabled }
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = expressiveMorphShape(enabled > 0),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+        )
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    stringResource(R.string.library_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                AssistChip(
+                    onClick = {},
+                    label = { Text(stringResource(R.string.library_enabled_count, enabled)) }
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            if (library.isEmpty()) {
+                Text(
+                    stringResource(R.string.library_empty),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+            } else {
+                library.forEach { item ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(item.label, style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                if (item.id == DictionaryManager.LOCAL_ID) {
+                                    stringResource(R.string.library_local)
+                                } else {
+                                    "%.1f MB".format(java.io.File(item.path).length() / 1048576.0)
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                        Switch(
+                            checked = item.enabled,
+                            onCheckedChange = { onToggle(item.id, it) }
+                        )
+                        if (item.id != DictionaryManager.LOCAL_ID) {
+                            IconButton(onClick = { onRemove(item.id) }) {
+                                Icon(
+                                    Icons.Filled.Close,
+                                    contentDescription = stringResource(R.string.library_remove),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            TextButton(onClick = onDownloadMore) {
+                Text(stringResource(R.string.library_download_more))
+            }
+        }
+    }
+}
+
+/** First-run download window, also reachable from the library card. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun DictionaryDownloadDialog(
+    catalog: DictionaryCatalogData,
+    installedIds: Set<String>,
+    onDismiss: () -> Unit,
+    onInstalled: () -> Unit,
+    onMessage: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var activeId by remember { mutableStateOf<String?>(null) }
+    var progress by remember { mutableStateOf<DictionaryDownloader.State?>(null) }
+
+    Dialog(onDismissRequest = { if (activeId == null) onDismiss() }) {
+        Card(
+            shape = expressiveMorphShape(true),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+            )
+        ) {
+            Column(Modifier.padding(20.dp)) {
+                Text(
+                    stringResource(R.string.library_dialog_title),
+                    style = MaterialTheme.typography.headlineSmall
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    stringResource(R.string.library_dialog_hint),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(16.dp))
+
+                catalog.items.forEach { item ->
+                    val installed = item.id in installedIds ||
+                        DictionaryDownloader.isInstalled(context, item)
+                    val busy = activeId == item.id
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(item.name, style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                stringResource(
+                                    R.string.library_size,
+                                    item.size / 1048576.0, item.entries
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (installed) {
+                            AssistChip(
+                                onClick = {},
+                                label = { Text(stringResource(R.string.library_downloaded)) }
+                            )
+                        } else {
+                            Button(
+                                onClick = {
+                                    startDownload(
+                                        context, item, catalog.baseUrl, scope,
+                                        setActive = { activeId = it },
+                                        setProgress = { progress = it },
+                                        onInstalled = {
+                                            activeId = null
+                                            progress = null
+                                            onInstalled()
+                                            onDismiss()
+                                        },
+                                        onFail = { msg ->
+                                            activeId = null
+                                            progress = null
+                                            onMessage(msg)
+                                        }
+                                    )
+                                },
+                                enabled = activeId == null,
+                                shapes = ButtonDefaults.shapes()
+                            ) {
+                                Text(stringResource(R.string.library_download))
+                            }
+                        }
+                    }
+                    if (busy && progress != null) {
+                        DownloadProgress(progress!!)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                }
+
+                if (activeId == null) {
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                        TextButton(onClick = onDismiss) {
+                            Text(stringResource(R.string.library_later))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun DownloadProgress(state: DictionaryDownloader.State) {
+    val fraction = if (state.total > 0) (state.downloaded.toFloat() / state.total) else 0f
+    val label = when (state.phase) {
+        DictionaryDownloader.Phase.CONNECTING -> stringResource(R.string.library_phase_connecting)
+        DictionaryDownloader.Phase.VERIFYING -> stringResource(R.string.library_phase_verifying)
+        else -> stringResource(
+            R.string.library_phase_downloading, (fraction * 100).toInt()
+        )
+    }
+    Column(Modifier.fillMaxWidth()) {
+        LinearWavyProgressIndicator(
+            progress = { fraction },
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+private fun startDownload(
+    context: android.content.Context,
+    item: CatalogItem,
+    baseUrl: String,
+    scope: kotlinx.coroutines.CoroutineScope,
+    setActive: (String?) -> Unit,
+    setProgress: (DictionaryDownloader.State?) -> Unit,
+    onInstalled: () -> Unit,
+    onFail: (String) -> Unit
+) {
+    setActive(item.id)
+    setProgress(DictionaryDownloader.State(0L, item.size, DictionaryDownloader.Phase.CONNECTING))
+    scope.launch {
+        try {
+            val file = DictionaryDownloader.download(context, item, baseUrl) { setProgress(it) }
+            DictionaryManager.registerDownload(context, item, file)
+            // Make the composite pick up the new dictionary without waiting for
+            // the next process start.
+            DictionaryManager.ensureLoaded(context) { _, _ -> }
+            onInstalled()
+        } catch (t: Throwable) {
+            onFail(
+                context.getString(
+                    R.string.library_failed,
+                    t.message ?: t.javaClass.simpleName
+                )
+            )
+        }
+    }
+}

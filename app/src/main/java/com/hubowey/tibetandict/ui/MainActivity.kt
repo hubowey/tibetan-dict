@@ -89,6 +89,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.hubowey.tibetandict.R
+import com.hubowey.tibetandict.data.DictionaryCatalog
+import com.hubowey.tibetandict.data.DictionaryCatalogData
 import com.hubowey.tibetandict.data.DictionaryManager
 import com.hubowey.tibetandict.data.DictionaryQuery
 import com.hubowey.tibetandict.match.SegmentationSettings
@@ -294,6 +296,13 @@ class MainActivity : ComponentActivity() {
         var params by remember { mutableStateOf(SegmentationSettings.params(context)) }
         var cursorMode by remember { mutableStateOf(SegmentationSettings.cursorMode(context)) }
         var showSettings by remember { mutableStateOf(false) }
+        var library by remember { mutableStateOf(DictionaryManager.installed(context)) }
+        var catalog by remember { mutableStateOf<DictionaryCatalogData?>(null) }
+        var showDownload by remember { mutableStateOf(!DictionaryManager.hasAny(context)) }
+
+        // The catalog is a tiny JSON file in the repository; a bundled fallback
+        // keeps the download window usable when the raw host is unreachable.
+        LaunchedEffect(Unit) { catalog = DictionaryCatalog.load() }
 
         // Debounce typing, and re-run the query whenever the active dictionary
         // or a segmentation parameter changes. Any failure must reset the
@@ -364,6 +373,7 @@ class MainActivity : ComponentActivity() {
                 importing = false
                 indexProgress = 0
                 status = readStatus()
+                library = DictionaryManager.installed(context)
                 dictVersion++
                 scope.launch {
                     val msg = if (source != null) {
@@ -423,6 +433,30 @@ class MainActivity : ComponentActivity() {
                         onOpenSettings = {
                             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                         }
+                    )
+
+                    Spacer(Modifier.height(14.dp))
+
+                    DictionaryLibraryCard(
+                        library = library,
+                        onToggle = { id, on ->
+                            if (!on && library.count { it.enabled } == 1) {
+                                scope.launch {
+                                    snackbarHostState.showSnackbar(
+                                        context.getString(R.string.library_all_off)
+                                    )
+                                }
+                            } else {
+                                library = DictionaryManager.setEnabled(context, id, on)
+                                dictVersion++
+                            }
+                        },
+                        onRemove = { id ->
+                            library = DictionaryManager.remove(context, id)
+                            status = readStatus()
+                            dictVersion++
+                        },
+                        onDownloadMore = { showDownload = true }
                     )
 
                     Spacer(Modifier.height(14.dp))
@@ -522,7 +556,7 @@ class MainActivity : ComponentActivity() {
                         querying = querying,
                         queryText = queryText,
                         segmentKinds = outcome.segmentKinds,
-                        hasDictionary = DictionaryManager.importedFile(context) != null,
+                        hasDictionary = library.any { it.enabled },
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
@@ -537,6 +571,24 @@ class MainActivity : ComponentActivity() {
                             .fillMaxWidth()
                             .padding(top = 8.dp)
                     )
+
+                    if (showDownload) {
+                        catalog?.let { cat ->
+                            DictionaryDownloadDialog(
+                                catalog = cat,
+                                installedIds = library.map { it.id }.toSet(),
+                                onDismiss = { showDownload = false },
+                                onInstalled = {
+                                    library = DictionaryManager.installed(context)
+                                    status = readStatus()
+                                    dictVersion++
+                                },
+                                onMessage = { msg ->
+                                    scope.launch { snackbarHostState.showSnackbar(msg) }
+                                }
+                            )
+                        }
+                    }
                 }
             }
         }

@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "base_url": "https://raw.githubusercontent.com/hubowey/tibetan-dict/master/dictionaries/",
+  "dictionaries": [
+    {
+      "id": "tibetan-chinese",
+      "name": "藏汉大辞典",
+      "name_en": "Tibetan-Chinese Great Dictionary",
+      "file": "tibetan-chinese.mdx",
+      "format": "mdx",
+      "size": 8391609,
+      "sha256": "d1eef325f73d87570d13be15381d4db57465a37abe857c2d4cefb896772462ef",
+      "entries": 78608
+    }
+  ]
+}
