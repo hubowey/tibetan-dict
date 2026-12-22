@@ -6,6 +6,7 @@ import com.hubowey.tibetandict.data.DictionaryQuery
 import com.hubowey.tibetandict.data.mergeReverseHits
 import com.hubowey.tibetandict.data.flashcardReviewSchedule
 import com.hubowey.tibetandict.match.SegmentVocab
+import com.hubowey.tibetandict.match.SyllableAutomaton
 import com.hubowey.tibetandict.match.TibetanMatcher
 import com.hubowey.tibetandict.match.TibetanSegmenter
 import com.hubowey.tibetandict.tap.CursorWordPicker
@@ -59,8 +60,9 @@ class LogicTest {
 
     @Test
     fun frequentSyllablesArePenalizedLess() {
+        val words = setOf("བཀྲ་ཤིས")
         val vocab = SegmentVocab.Vocab(
-            setOf("བཀྲ་ཤིས"), mapOf("བཀྲ" to 25, "ཤིས" to 5)
+            words, mapOf("བཀྲ" to 25, "ཤིས" to 5), SyllableAutomaton(words)
         )
         assertTrue(vocab.oovPenalty("བཀྲ") > vocab.oovPenalty("ཤིས"))
         assertTrue(vocab.oovPenalty("ཤིས") > vocab.oovPenalty("མེད"))
@@ -106,6 +108,33 @@ class LogicTest {
         // one-syllable word into བ, so the bare-suffix rule must not apply.
         val short = TibetanSegmenter.segment("བར", source)
         assertFalse(short.any { it.lookupForm == "བ" })
+    }
+
+    @Test
+    fun longestDictionaryMatchBeatsTheWordsInsideIt() {
+        // 词典同时收了两个短词和由它们组成的整词，最长覆盖必须一次给出整词。
+        val source = stub(listOf("བཀྲ་ཤིས", "བདེ་ལེགས", "བཀྲ་ཤིས་བདེ་ལེགས"))
+        val segments = TibetanSegmenter.segment("བཀྲ་ཤིས་བདེ་ལེགས", source)
+        assertEquals(listOf("བཀྲ་ཤིས་བདེ་ལེགས"), segments.map { it.text })
+        assertEquals(TibetanSegmenter.Kind.WORD, segments.single().kind)
+    }
+
+    @Test
+    fun trailingParticleIsFusedBackIntoTheHostWord() {
+        val source = stub(listOf("བཀྲ་ཤིས"))
+        val segments = TibetanSegmenter.segment("བཀྲ་ཤིས་ཀྱི", source)
+        val only = segments.single()
+        assertEquals("བཀྲ་ཤིས་ཀྱི", only.text)
+        assertEquals("བཀྲ་ཤིས", only.lookupForm)
+        assertEquals(TibetanSegmenter.Kind.WORD, only.kind)
+    }
+
+    @Test
+    fun unknownSyllablesStaySeparate() {
+        val source = stub(listOf("བཀྲ་ཤིས"))
+        val segments = TibetanSegmenter.segment("ཟཟ་ཡཡ", source)
+        assertEquals(listOf("ཟཟ", "ཡཡ"), segments.map { it.text })
+        assertTrue(segments.all { it.kind == TibetanSegmenter.Kind.OOV })
     }
 
     @Test
