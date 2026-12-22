@@ -19,6 +19,10 @@ data class CatalogItem(
     val entries: Int
 ) {
     fun url(base: String): String = base + file
+
+    /** Dictionary titles in the catalog carry a localized and an English name. */
+    fun displayName(localeTag: String): String =
+        if (localeTag.startsWith("zh") || nameEn.isBlank()) name else nameEn
 }
 
 data class DictionaryCatalogData(

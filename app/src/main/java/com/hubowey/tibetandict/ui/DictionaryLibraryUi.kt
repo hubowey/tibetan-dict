@@ -42,6 +42,7 @@ import com.hubowey.tibetandict.data.DictionaryCatalogData
 import com.hubowey.tibetandict.data.DictionaryDownloader
 import com.hubowey.tibetandict.data.DictionaryManager
 import com.hubowey.tibetandict.ui.theme.expressiveMorphShape
+import com.hubowey.tibetandict.util.AppLocale
 import kotlinx.coroutines.launch
 
 /**
@@ -54,9 +55,11 @@ fun DictionaryLibraryCard(
     library: List<DictionaryManager.InstalledDict>,
     onToggle: (String, Boolean) -> Unit,
     onRemove: (String) -> Unit,
-    onDownloadMore: () -> Unit
+    onDownloadMore: () -> Unit,
+    catalog: DictionaryCatalogData? = null
 ) {
     val enabled = library.count { it.enabled }
+    val localeTag = AppLocale.current(LocalContext.current)
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = expressiveMorphShape(enabled > 0),
@@ -91,7 +94,12 @@ fun DictionaryLibraryCard(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(Modifier.weight(1f)) {
-                            Text(item.label, style = MaterialTheme.typography.bodyLarge)
+                            // Prefer the catalog's localized title so switching
+                            // the app language also updates already-installed rows.
+                            val label = catalog?.items
+                                ?.firstOrNull { it.id == item.id }
+                                ?.displayName(localeTag) ?: item.label
+                            Text(label, style = MaterialTheme.typography.bodyLarge)
                             Text(
                                 if (item.id == DictionaryManager.LOCAL_ID) {
                                     stringResource(R.string.library_local)
@@ -170,7 +178,10 @@ fun DictionaryDownloadDialog(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Column(Modifier.weight(1f)) {
-                            Text(item.name, style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                item.displayName(AppLocale.current(context)),
+                                style = MaterialTheme.typography.titleMedium
+                            )
                             Text(
                                 stringResource(
                                     R.string.library_size,

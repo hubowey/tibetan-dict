@@ -1,5 +1,6 @@
 package com.hubowey.tibetandict.ui
 
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.view.ViewGroup
@@ -51,6 +52,7 @@ import com.hubowey.tibetandict.match.TibetanMatcher
 import com.hubowey.tibetandict.match.TibetanSegmenter
 import com.hubowey.tibetandict.ui.theme.TibetanDictTheme
 import com.hubowey.tibetandict.ui.theme.expressiveContentTransform
+import com.hubowey.tibetandict.util.AppLocale
 import kotlinx.coroutines.delay
 
 /**
@@ -65,6 +67,10 @@ class ProcessTextActivity : ComponentActivity() {
         data object Loading : UiState
         data class Error(val message: String) : UiState
         data class Result(val status: String, val body: String, val senses: List<DictionaryDb.Sense>) : UiState
+    }
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(AppLocale.wrap(newBase))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

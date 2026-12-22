@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">藏文词典</string>
+    <string name="process_text_label">藏文词典</string>
+    <string name="db_missing">词库未就绪</string>
+    <string name="db_missing_hint">请先导入 .mdx / .db / .tsv 词典文件。</string>
+    <string name="no_text">没有收到文本</string>
+    <string name="no_match">未找到匹配，原文如下：</string>
+    <string name="segmented_count">已分词，共 %1$d 段</string>
+    <string name="match_header">%1$s · %2$s</string>
+    <string name="tier_exact">精确匹配</string>
+    <string name="tier_stem">词干匹配</string>
+    <string name="tier_guess">猜你想查</string>
+    <string name="tier_similar">相似词</string>
+    <string name="tier_reverse">中文反查</string>
+    <string name="import_dict">导入词典</string>
+    <string name="import_hint">支持 .mdx 词典、.db 数据库，以及自定义词表 .tsv / .csv / .txt（UTF-8，每行一条，词头与释义用制表符分隔，多个词头行合并为多义项）。首次导入会建立中文反查索引，稍等片刻。文件仅保存在本机。导出日志仅包含本应用日志，无需任何权限或 root。</string>
+    <string name="import_success">已导入并加载：%1$s</string>
+    <string name="import_glossary_done">自定义词表已导入：%1$d 个词头，%2$d 条释义</string>
+    <string name="import_failed">导入失败，请确认文件是 .mdx / .db / .tsv / .csv / .txt 格式</string>
+    <string name="import_failed_detail">导入失败：%1$s</string>
+    <string name="importing">正在导入并加载词典…</string>
+    <string name="indexing">正在建立中文反查索引（已处理 %1$d 条释义）…</string>
+    <string name="import_current">当前词典：%1$s（%2$d MB）</string>
+    <string name="import_none">尚未导入词典。点击上方按钮从本地选择。</string>
+    <string name="loading">正在查询…</string>
+    <string name="load_failed_detail">词库加载失败：%1$s</string>
+    <string name="match_failed">查询出错：</string>
+    <string name="app_tagline">藏文词典 · 划词即译</string>
+    <string name="status_heading">当前词库</string>
+    <string name="splash_title">བོད་ཡིག་ཚིག་མཛོད།</string>
+    <string name="splash_subtitle">藏文词典</string>
+    <string name="splash_tagline">划词即译 · 长句分词 · 相似词猜测</string>
+    <string name="export_logs">导出日志</string>
+    <string name="export_logs_hint">仅导出本应用日志，无需任何权限或 root。</string>
+    <string name="export_logs_done">日志已生成，请选择保存或分享</string>
+    <string name="export_logs_empty">未获取到本应用日志（该机型可能限制 logcat）</string>
+    <string name="search_hint">输入藏文或中文，即时查询</string>
+    <string name="search_clear">清空输入</string>
+    <string name="search_direction_tibetan">藏 → 中</string>
+    <string name="search_direction_chinese">中 → 藏</string>
+    <string name="search_empty">输入内容后即时查询，支持藏文长句分词与中文反查</string>
+    <string name="search_no_dict">请先导入词典，再使用查询</string>
+    <string name="search_no_result">未找到匹配，试试更短的词或相近音节</string>
+    <string name="search_results">找到 %1$d 条结果</string>
+    <string name="search_tokenized">长句分词 · %1$d 段</string>
+    <string name="search_searching">正在查询…</string>
+    <string name="search_hit_context">命中释义</string>
+
+    <string name="tap_service_label">藏文词典 · 屏幕取词</string>
+    <string name="tap_settings_title">屏幕取词</string>
+    <string name="tap_settings_on">已开启 · 光标停在藏文词组上即显示释义，悬浮球可点选静态文字</string>
+    <string name="tap_settings_off">未开启 · 开启后支持光标实时取词与悬浮球点选</string>
+    <string name="tap_settings_action">去开启</string>
+    <string name="tap_settings_opened">已开启</string>
+    <string name="tap_settings_hint">在系统设置里开启一次即可；无需悬浮窗权限、root、OCR 或联网。可在「分词设置」里关闭光标实时取词。</string>
+    <string name="tap_pick_hint">点选要翻译的文字 · 点空白处取消</string>
+    <string name="tap_no_text">当前屏幕没有可读取的文字，可改用选中文字后的「藏文词典」</string>
+    <string name="tap_result_title">屏幕取词</string>
+    <string name="tap_result_empty">未找到匹配</string>
+    <string name="tap_result_querying">正在查询…</string>
+    <string name="tap_bubble_desc">屏幕取词</string>
+
+    <string name="granularity_precise">精确优先</string>
+    <string name="granularity_fine">细粒度</string>
+    <string name="segment_particle">虚词（无需查询）</string>
+    <string name="segment_oov">未收录，试试相近音节</string>
+
+    <string name="search_dict_unavailable">词库未就绪，请重新导入词典后重试</string>
+    <string name="search_query_failed">查询出错，请重试或导出日志查看原因</string>
+    <string name="settings_title">分词设置</string>
+    <string name="settings_hide">收起设置</string>
+    <string name="settings_granularity">切分粒度</string>
+    <string name="granularity_coarse">长词优先</string>
+    <string name="settings_long_word">长词优先强度：%1$s（越大越不容易切碎）</string>
+    <string name="settings_max_syllables">最大词长：%1$d 个音节</string>
+    <string name="settings_cursor_mode">光标实时取词</string>
+    <string name="settings_cursor_hint">光标停在藏文词组上时自动显示释义；关闭后只保留悬浮球点选</string>
+
+    <string name="tap_cursor_title">光标取词</string>
+    <string name="tap_cursor_empty">光标处未识别到藏文词组</string>
+    <string name="tap_service_desc_cursor">读取屏幕上的文字，用于显示藏文词典释义。仅在光标移动或你点击悬浮球进入取词模式时读取；不联网、不保存、不上传，不用于其他用途。</string>
+
+    <string name="library_title">词典库</string>
+    <string name="library_enabled_count">已启用 %1$d 部</string>
+    <string name="library_empty">尚未安装词典，点击下方下载</string>
+    <string name="library_download_more">下载更多词典</string>
+    <string name="library_local">本地导入</string>
+    <string name="library_remove">移除词典</string>
+    <string name="library_size">%1$.1f MB · %2$d 条</string>
+    <string name="library_dialog_title">下载词典</string>
+    <string name="library_dialog_hint">首次使用需要下载词典。之后可在「词典库」里启用或停用任意一部，多部词典会一起查询。</string>
+    <string name="library_download">下载</string>
+    <string name="library_downloaded">已安装</string>
+    <string name="library_later">稍后</string>
+    <string name="library_phase_connecting">正在连接…</string>
+    <string name="library_phase_downloading">正在下载… %1$d%%</string>
+    <string name="library_phase_verifying">正在校验…</string>
+    <string name="library_failed">下载失败：%1$s</string>
+    <string name="library_enabled_changed">已更新启用的词典</string>
+    <string name="library_all_off">请至少启用一部词典</string>
+
+    <string name="language_title">语言</string>
+    <string name="language_switch">切换语言</string>
+    <string name="language_dialog_hint">对整个应用生效，包括划词菜单与屏幕取词。</string>
+    <string name="language_close">关闭</string>
+</resources>

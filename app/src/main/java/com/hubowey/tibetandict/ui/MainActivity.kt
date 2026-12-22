@@ -1,5 +1,6 @@
 package com.hubowey.tibetandict.ui
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -40,6 +41,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ImportContacts
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -100,6 +102,7 @@ import com.hubowey.tibetandict.ui.theme.TibetanDictTheme
 import com.hubowey.tibetandict.ui.theme.expressiveContentTransform
 import com.hubowey.tibetandict.ui.theme.expressiveFade
 import com.hubowey.tibetandict.ui.theme.expressiveMorphShape
+import com.hubowey.tibetandict.util.AppLocale
 import com.hubowey.tibetandict.util.LogExport
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -118,6 +121,10 @@ import kotlinx.coroutines.withContext
 class MainActivity : ComponentActivity() {
 
     private var tapConnected by mutableStateOf(false)
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(AppLocale.wrap(newBase))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -299,6 +306,7 @@ class MainActivity : ComponentActivity() {
         var library by remember { mutableStateOf(DictionaryManager.installed(context)) }
         var catalog by remember { mutableStateOf<DictionaryCatalogData?>(null) }
         var showDownload by remember { mutableStateOf(!DictionaryManager.hasAny(context)) }
+        var showLanguageDialog by remember { mutableStateOf(false) }
 
         // The catalog is a tiny JSON file in the repository; a bundled fallback
         // keeps the download window usable when the raw host is unreachable.
@@ -402,7 +410,17 @@ class MainActivity : ComponentActivity() {
         Scaffold(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
-                TopAppBar(title = { Text(stringResource(R.string.app_name)) })
+                TopAppBar(
+                    title = { Text(stringResource(R.string.app_name)) },
+                    actions = {
+                        IconButton(onClick = { showLanguageDialog = true }) {
+                            Icon(
+                                Icons.Filled.Language,
+                                contentDescription = stringResource(R.string.language_switch)
+                            )
+                        }
+                    }
+                )
             }
         ) { padding ->
             Surface(
@@ -456,7 +474,8 @@ class MainActivity : ComponentActivity() {
                             status = readStatus()
                             dictVersion++
                         },
-                        onDownloadMore = { showDownload = true }
+                        onDownloadMore = { showDownload = true },
+                        catalog = catalog
                     )
 
                     Spacer(Modifier.height(14.dp))
@@ -571,6 +590,22 @@ class MainActivity : ComponentActivity() {
                             .fillMaxWidth()
                             .padding(top = 8.dp)
                     )
+
+                    if (showLanguageDialog) {
+                        LanguageDialog(
+                            current = AppLocale.current(context),
+                            onSelect = { tag ->
+                                showLanguageDialog = false
+                                if (tag != AppLocale.current(context)) {
+                                    AppLocale.set(context, tag)
+                                    // attachBaseContext re-applies the tag on the
+                                    // new instance, so resources switch immediately.
+                                    context.recreate()
+                                }
+                            },
+                            onDismiss = { showLanguageDialog = false }
+                        )
+                    }
 
                     if (showDownload) {
                         catalog?.let { cat ->

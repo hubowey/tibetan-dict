@@ -25,6 +25,7 @@ import com.hubowey.tibetandict.R
 import com.hubowey.tibetandict.data.DictionaryManager
 import com.hubowey.tibetandict.data.DictionaryQuery
 import com.hubowey.tibetandict.match.SegmentationSettings
+import com.hubowey.tibetandict.util.AppLocale
 import kotlinx.coroutines.runBlocking
 import kotlin.math.abs
 
@@ -91,6 +92,10 @@ class TakeWordAccessibilityService : AccessibilityService() {
     private var pendingText = ""
     private var pendingCaret = 0
     private val caretTask = Runnable { processCaret(pendingText, pendingCaret) }
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(AppLocale.wrap(newBase))
+    }
 
     override fun onCreate() {
         super.onCreate()

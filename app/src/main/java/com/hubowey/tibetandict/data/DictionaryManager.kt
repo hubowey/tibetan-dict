@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
 import android.util.Log
+import com.hubowey.tibetandict.util.AppLocale
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.Executors
@@ -112,7 +113,7 @@ object DictionaryManager {
     fun registerDownload(context: Context, item: CatalogItem, file: File): List<InstalledDict> =
         synchronized(lock) {
             val list = entries(context).filter { it.id != item.id } +
-                InstalledDict(item.id, file.absolutePath, item.name, true)
+                InstalledDict(item.id, file.absolutePath, item.displayName(AppLocale.current(context)), true)
             saveEntries(context, list)
             compositeKey = null
             list
