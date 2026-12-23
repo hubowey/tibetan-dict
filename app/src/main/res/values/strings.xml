@@ -12,15 +12,15 @@
     <string name="tier_stem">Stem match</string>
     <string name="tier_guess">Did you mean</string>
     <string name="tier_similar">Similar words</string>
-    <string name="tier_reverse">Chinese reverse lookup</string>
+    <string name="tier_reverse">Definition match</string>
     <string name="import_dict">Import dictionary</string>
-    <string name="import_hint">Supports .mdx dictionaries, .db databases and custom .tsv / .csv / .txt glossaries (UTF-8, one entry per line, headword and definition separated by a tab; repeated headwords are merged into multiple senses). The first import builds the Chinese reverse index, so allow a moment. Files stay on this device only. Log export contains this app\'s logs only and needs no permissions or root.</string>
+    <string name="import_hint">Supports .mdx dictionaries, .db databases and custom .tsv / .csv / .txt glossaries (UTF-8, one entry per line, headword and definition separated by a tab; repeated headwords are merged into multiple senses). Files stay on this device only. Log export contains this app\'s logs only and needs no permissions or root.</string>
     <string name="import_success">Imported and loaded: %1$s</string>
     <string name="import_glossary_done">Glossary imported: %1$d headwords, %2$d senses</string>
     <string name="import_failed">Import failed. Use a .mdx / .db / .tsv / .csv / .txt file.</string>
     <string name="import_failed_detail">Import failed: %1$s</string>
     <string name="importing">Importing and loading the dictionary…</string>
-    <string name="indexing">Building the Chinese reverse index (%1$d senses processed)…</string>
+    <string name="indexing">Preparing the dictionary (%1$d senses processed)…</string>
     <string name="status_active">Active: %1$s</string>
     <string name="import_none">No dictionary yet. Use the button above to pick a local file.</string>
     <string name="loading">Searching…</string>
@@ -35,11 +35,9 @@
     <string name="export_logs_hint">Exports this app\'s logs only; no permissions or root needed.</string>
     <string name="export_logs_done">Log ready — choose where to save or share</string>
     <string name="export_logs_empty">No logs captured (this device may restrict logcat)</string>
-    <string name="search_hint">Type Tibetan or Chinese to search</string>
+    <string name="search_hint">Type a Tibetan headword to search</string>
     <string name="search_clear">Clear input</string>
-    <string name="search_direction_tibetan">Tibetan → Chinese</string>
-    <string name="search_direction_chinese">Chinese → Tibetan</string>
-    <string name="search_empty">Results update as you type; long Tibetan sentences are segmented and Chinese reverse lookup is supported</string>
+    <string name="search_empty">Results update as you type; long Tibetan sentences are segmented</string>
     <string name="search_no_dict">Import a dictionary before searching</string>
     <string name="search_no_result">No match; try a shorter word or a nearby syllable</string>
     <string name="search_results">%1$d results</string>
@@ -64,6 +62,9 @@
     <string name="settings_hide">Hide settings</string>
     <string name="settings_group_dictionary">Dictionaries &amp; search</string>
     <string name="settings_group_lookup">Cursor &amp; segmentation</string>
+    <string name="settings_group_appearance">Appearance</string>
+    <string name="settings_frosted">Frosted glass</string>
+    <string name="settings_frosted_hint">Blur the wallpaper behind translucent cards</string>
     <string name="settings_max_syllables">Maximum word length: %1$d syllables</string>
     <string name="settings_cursor_mode">Live cursor lookup</string>
     <string name="settings_cursor_hint">Show a definition when the cursor rests on a Tibetan phrase in another app</string>
@@ -102,7 +103,7 @@
     <string name="language_close">Close</string>
 
     <string name="about_title">About</string>
-    <string name="about_intro">Tibetan Dictionary is an offline, on-device dictionary app. Import your own .mdx / .db / .tsv dictionaries, look up words live with the cursor in other apps, segment long Tibetan sentences, reverse-look-up entries from definitions in the target language, and review flashcards that are created automatically. No account, OCR, overlay permission or root is needed; exported logs contain only this app\'s own output.</string>
+    <string name="about_intro">Tibetan Dictionary is an offline, on-device dictionary app. Import your own .mdx / .db / .tsv dictionaries, look up words live with the cursor in other apps, segment long Tibetan sentences, and review flashcards that are created automatically. No account, OCR, overlay permission or root is needed; exported logs contain only this app\'s own output.</string>
     <string name="nav_search">Search</string>
     <string name="nav_flashcards">Flashcards</string>
     <string name="nav_settings">Settings</string>
@@ -122,8 +123,8 @@
     <string name="about_github">GitHub repository</string>
     <string name="about_close">Close</string>
     <string name="about_open_failed">No browser available to open the link</string>
-    <string name="search_index_building">Building the Chinese lookup index; results will appear when it finishes</string>
-    <string name="search_index_partial">The Chinese index is still being built; these results may be incomplete</string>
+    <string name="search_index_building">Preparing the lookup index; results will appear when it finishes</string>
+    <string name="search_index_partial">The lookup index is still being prepared; these results may be incomplete</string>
     <string name="search_show_full">Show full definition</string>
     <string name="search_show_less">Show less</string>
     <string name="search_loading_full">Loading full definition…</string>

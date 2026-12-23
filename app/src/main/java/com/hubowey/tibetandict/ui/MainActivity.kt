@@ -47,6 +47,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.BlurOn
 import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.ImportContacts
 import androidx.compose.material.icons.filled.Info
@@ -119,6 +120,7 @@ import com.hubowey.tibetandict.data.FlashcardStore
 import com.hubowey.tibetandict.match.SegmentationSettings
 import com.hubowey.tibetandict.match.TibetanSegmenter
 import com.hubowey.tibetandict.tap.TakeWordAccessibilityService
+import com.hubowey.tibetandict.ui.theme.FrostedPrefs
 import com.hubowey.tibetandict.ui.theme.TibetanDictTheme
 import com.hubowey.tibetandict.ui.theme.expressiveContentTransform
 import com.hubowey.tibetandict.ui.theme.expressiveFade
@@ -143,6 +145,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private var tapConnected by mutableStateOf(false)
+    private var frosted by mutableStateOf(false)
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(AppLocale.wrap(newBase))
@@ -151,9 +154,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        frosted = FrostedPrefs.enabled(this)
 
         setContent {
-            TibetanDictTheme {
+            TibetanDictTheme(frosted = frosted) {
                 Root()
             }
         }
@@ -632,6 +636,23 @@ class MainActivity : ComponentActivity() {
                                 onPopupSeconds = { seconds ->
                                     popupSeconds = seconds
                                     SegmentationSettings.setPopupSeconds(context, seconds)
+                                }
+                            )
+                        }
+                        SegmentedCard {
+                            SegmentHeader(stringResource(R.string.settings_group_appearance))
+                            SegmentRow(
+                                icon = Icons.Filled.BlurOn,
+                                title = stringResource(R.string.settings_frosted),
+                                subtitle = stringResource(R.string.settings_frosted_hint),
+                                trailing = {
+                                    Switch(
+                                        checked = frosted,
+                                        onCheckedChange = { on ->
+                                            frosted = on
+                                            FrostedPrefs.set(context, on)
+                                        }
+                                    )
                                 }
                             )
                         }

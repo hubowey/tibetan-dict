@@ -1,6 +1,8 @@
 package com.hubowey.tibetandict.ui.theme
 
 import android.app.Activity
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.animateFloatAsState
@@ -23,6 +25,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
@@ -37,15 +40,17 @@ import androidx.core.view.WindowCompat
 fun TibetanDictTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     dynamicColor: Boolean = true,
+    frosted: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
-    val colorScheme: ColorScheme = when {
+    val baseScheme: ColorScheme = when {
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         darkTheme -> darkColorScheme()
         else -> lightColorScheme()
     }
+    val colorScheme = if (frosted) frostedScheme(baseScheme) else baseScheme
 
     val view = LocalView.current
     if (!view.isInEditMode) {
@@ -55,14 +60,32 @@ fun TibetanDictTheme(
                 isAppearanceLightStatusBars = !darkTheme
                 isAppearanceLightNavigationBars = !darkTheme
             }
+            // System cross-window blur on Android 12+ complements the backdrop:
+            // needed for live/dynamic wallpapers and anything behind the window.
+            // Translucent window background lets the blur show around the edges.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                try {
+                    window.setBackgroundBlurRadius(if (frosted) 48 else 0)
+                } catch (_: Throwable) {
+                }
+            }
+            if (frosted) {
+                window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            } else {
+                // Restore the opaque surface matching the current system theme.
+                window.setBackgroundDrawable(ColorDrawable(baseScheme.surface.toArgb()))
+            }
         }
     }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        motionScheme = MotionScheme.expressive(),
-        content = content
-    )
+    ProvideFrosted(frosted) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            motionScheme = MotionScheme.expressive()
+        ) {
+            FrostedBackdrop(content = content)
+        }
+    }
 }
 
 /**

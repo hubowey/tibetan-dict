@@ -52,6 +52,7 @@ import com.hubowey.tibetandict.data.DictionaryDb
 import com.hubowey.tibetandict.match.SegmentationSettings
 import com.hubowey.tibetandict.match.TibetanMatcher
 import com.hubowey.tibetandict.match.TibetanSegmenter
+import com.hubowey.tibetandict.ui.theme.FrostedPrefs
 import com.hubowey.tibetandict.ui.theme.TibetanDictTheme
 import com.hubowey.tibetandict.ui.theme.expressiveContentTransform
 import com.hubowey.tibetandict.util.AppLocale
@@ -92,7 +93,7 @@ class ProcessTextActivity : ComponentActivity() {
         }
 
         setContent {
-            TibetanDictTheme {
+            TibetanDictTheme(frosted = FrostedPrefs.enabled(this)) {
                 ResultScreen(state = resultState)
             }
         }

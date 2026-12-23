@@ -12,15 +12,15 @@
     <string name="tier_stem">词干匹配</string>
     <string name="tier_guess">猜你想查</string>
     <string name="tier_similar">相似词</string>
-    <string name="tier_reverse">中文反查</string>
+    <string name="tier_reverse">释义命中</string>
     <string name="import_dict">导入词典</string>
-    <string name="import_hint">支持 .mdx 词典、.db 数据库，以及自定义词表 .tsv / .csv / .txt（UTF-8，每行一条，词头与释义用制表符分隔，多个词头行合并为多义项）。首次导入会建立中文反查索引，稍等片刻。文件仅保存在本机。导出日志仅包含本应用日志，无需任何权限或 root。</string>
+    <string name="import_hint">支持 .mdx 词典、.db 数据库，以及自定义词表 .tsv / .csv / .txt（UTF-8，每行一条，词头与释义用制表符分隔，多个词头行合并为多义项）。文件仅保存在本机。导出日志仅包含本应用日志，无需任何权限或 root。</string>
     <string name="import_success">已导入并加载：%1$s</string>
     <string name="import_glossary_done">自定义词表已导入：%1$d 个词头，%2$d 条释义</string>
     <string name="import_failed">导入失败，请确认文件是 .mdx / .db / .tsv / .csv / .txt 格式</string>
     <string name="import_failed_detail">导入失败：%1$s</string>
     <string name="importing">正在导入并加载词典…</string>
-    <string name="indexing">正在建立中文反查索引（已处理 %1$d 条释义）…</string>
+    <string name="indexing">正在准备词典（已处理 %1$d 条释义）…</string>
     <string name="status_active">当前启用：%1$s</string>
     <string name="import_none">尚未导入词典。点击上方按钮从本地选择。</string>
     <string name="loading">正在查询…</string>
@@ -35,11 +35,9 @@
     <string name="export_logs_hint">仅导出本应用日志，无需任何权限或 root。</string>
     <string name="export_logs_done">日志已生成，请选择保存或分享</string>
     <string name="export_logs_empty">未获取到本应用日志（该机型可能限制 logcat）</string>
-    <string name="search_hint">输入藏文或中文，即时查询</string>
+    <string name="search_hint">输入藏文词条，即时查询</string>
     <string name="search_clear">清空输入</string>
-    <string name="search_direction_tibetan">藏 → 中</string>
-    <string name="search_direction_chinese">中 → 藏</string>
-    <string name="search_empty">输入内容后即时查询，支持藏文长句分词与中文反查</string>
+    <string name="search_empty">输入内容后即时查询，支持藏文长句分词</string>
     <string name="search_no_dict">请先导入词典，再使用查询</string>
     <string name="search_no_result">未找到匹配，试试更短的词或相近音节</string>
     <string name="search_results">找到 %1$d 条结果</string>
@@ -64,6 +62,9 @@
     <string name="settings_hide">收起设置</string>
     <string name="settings_group_dictionary">词典与检索</string>
     <string name="settings_group_lookup">取词与分词</string>
+    <string name="settings_group_appearance">外观</string>
+    <string name="settings_frosted">磨砂玻璃效果</string>
+    <string name="settings_frosted_hint">模糊壁纸，卡片呈半透明磨砂质感</string>
     <string name="settings_max_syllables">最大词长：%1$d 个音节</string>
     <string name="settings_cursor_mode">光标实时取词</string>
     <string name="settings_cursor_hint">在其他应用中将光标停在藏文词组上时自动显示释义</string>
@@ -102,7 +103,7 @@
     <string name="language_close">关闭</string>
 
     <string name="about_title">关于</string>
-    <string name="about_intro">藏文词典是一款纯本地、离线的词典应用。可导入自己的 .mdx / .db / .tsv 词典，在任意应用中使用光标实时取词，对藏文长句分词，按释义反查词条，并自动生成闪卡复习。无需账号、OCR、悬浮窗权限或 root；导出日志仅包含本应用自身的日志。</string>
+    <string name="about_intro">藏文词典是一款纯本地、离线的词典应用。可导入自己的 .mdx / .db / .tsv 词典，在任意应用中使用光标实时取词，对藏文长句分词，并自动生成闪卡复习。无需账号、OCR、悬浮窗权限或 root；导出日志仅包含本应用自身的日志。</string>
     <string name="nav_search">搜索</string>
     <string name="nav_flashcards">闪卡</string>
     <string name="nav_settings">设置</string>
@@ -122,8 +123,8 @@
     <string name="about_github">打开 GitHub 仓库</string>
     <string name="about_close">关闭</string>
     <string name="about_open_failed">没有可用的浏览器打开链接</string>
-    <string name="search_index_building">正在建立中文索引，完成后会显示完整结果</string>
-    <string name="search_index_partial">中文索引还在建立中，以下结果可能不完整</string>
+    <string name="search_index_building">正在准备查询索引，完成后会显示完整结果</string>
+    <string name="search_index_partial">查询索引还在准备中，以下结果可能不完整</string>
     <string name="search_show_full">展开全文</string>
     <string name="search_show_less">收起</string>
     <string name="search_loading_full">正在加载完整释义…</string>

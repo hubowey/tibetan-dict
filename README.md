@@ -4,9 +4,8 @@
 
 An offline, on-device Tibetan dictionary for Android. Import your own MDX or
 SQLite dictionaries, segment long Tibetan sentences into words, look words up
-live under the cursor **in any other app**, search headwords by a definition
-written in the target language, and let successful lookups turn into
-spaced-repetition flashcards. No account, no OCR, no overlay permission, no
+live under the cursor **in any other app**, and let successful lookups turn
+into spaced-repetition flashcards. No account, no OCR, no overlay permission, no
 root, and no query ever leaves the device.
 
 [中文说明](README.zh-CN.md)
@@ -18,18 +17,15 @@ root, and no query ever leaves the device.
 | **Bring your own dictionaries** | Import `.mdx`, `.db` or a `.tsv` / `.csv` / `.txt` glossary from local storage. Nothing is uploaded and no dictionary data is bundled with the app. |
 | **Live cursor lookup** | Enable the accessibility service once and a small card shows the definition of the Tibetan phrase under the caret while you read or type in other apps. |
 | **Real segmentation** | A syllable-level Aho-Corasick automaton plus longest-coverage dynamic programming splits `བོད་ཀྱི་སྐད་ཡིག` into `བོད་ཀྱི` / `སྐད་ཡིག` instead of guessing at fixed granularity. |
-| **Reverse lookup** | Type a word in the target language and get the Tibetan headwords whose senses contain it, ranked by sense rather than by whole-entry match. |
 | **Multiple dictionaries** | Enable several dictionaries at once; their results are merged and grouped per dictionary. |
 | **Flashcards** | Successful searches and cursor lookups become cards with a simple spaced-repetition schedule. Recording can be turned off. |
 | **Tolerant matching** | Exact → stem → "did you mean" → similar words, so a missing tsheg or a wrong case particle still finds the entry. |
 
 ## What it does
 
-### 1. Search in both directions
+### 1. Search
 
-Search by Tibetan to get headword results, or by a word in the target language
-to reverse search definitions. The input language is detected automatically and
-the result header tells you which direction ran. Results are ranked in tiers:
+Search by Tibetan to get headword results. Results are ranked in tiers:
 
 | Tier | Meaning |
 | --- | --- |
@@ -37,7 +33,6 @@ the result header tells you which direction ran. Results are ranked in tiers:
 | Stem match | Case particles and fused endings were stripped to reach the headword. |
 | Did you mean | No exact entry; the closest headword by syllable distance is offered. |
 | Similar words | Neighbouring headwords that share syllables. |
-| Reverse lookup | Only for target-language input: senses containing the query, ranked by sense position. |
 
 ### 2. Segment long sentences
 
@@ -126,7 +121,7 @@ source dictionary before redistributing it.
 
 | Path | Contents |
 | --- | --- |
-| `app/src/main/java/.../data` | Dictionary sources (MDX, SQLite), query and tier ranking, reverse-lookup index, flashcard store and glossary import. |
+| `app/src/main/java/.../data` | Dictionary sources (MDX, SQLite), query and tier ranking, flashcard store and glossary import. |
 | `app/src/main/java/.../match` | Syllable automaton, longest-coverage segmenter, vocabulary cache, tolerant matcher, segmentation settings. |
 | `app/src/main/java/.../tap` | Accessibility service, caret word picker, popup card and its palette. |
 | `app/src/main/java/.../ui` | Compose screens: search, flashcards, settings, dictionary library, about, language dialog, text-selection entry point. |
