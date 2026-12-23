@@ -11,10 +11,10 @@ import java.io.IOException
  * imported dictionary.
  *
  * MDX indexes headwords only, so without this the Chinese reverse lookup can
- * only scan a small fraction of the articles. This index stores just the
- * Chinese text of every sense plus a bigram copy - never the dictionary data
- * itself - and turns both the MDX and the SQLite backend into one FTS5 query
- * path.
+ * only scan a small fraction of the articles. This index stores just the clean
+ * Chinese gloss units and their unigram/bigram tokens - never the dictionary
+ * data itself - and turns both the MDX and the SQLite backend into one FTS5
+ * inverted query path.
  *
  * Version 2 indexes the individual gloss units of a sense (joined by
  * [GLOSS_SEPARATOR]) instead of the whole sense paragraph. That is what makes a
@@ -36,12 +36,21 @@ import java.io.IOException
  * drop units with too little coverage so example sentences do not crowd out real
  * definitions.
  *
- * The bigram column works around a real limitation: platform SQLite cannot
- * register custom FTS5 tokenizers, and unicode61 keeps a run of consecutive
- * CJK characters in a single token, so a trailing or middle character of a
- * token cannot be matched by a prefix query. Splitting the text into
- * space-separated bigrams at build time makes every two-character window a
- * normal token, with no runtime dependency and no native library.
+ * Version 6 stores one row per gloss unit instead of one row per sense, with an
+ * FTS5 inverted index over space-separated unigram/bigram tokens. A query now
+ * recalls candidates through MATCH (O(log N + hits)) before the hit-ratio
+ * scorer runs, instead of full-table LIKE scanning every sense of every
+ * dictionary. Results from all enabled dictionaries are ranked together by
+ * coverage ratio, unit position and dictionary priority, and the result card
+ * renders the matched unit directly without an MDX random read per hit.
+ *
+ * The bigram token column works around a real limitation: platform SQLite
+ * cannot register custom FTS5 tokenizers, and unicode61 keeps a run of
+ * consecutive CJK characters in a single token, so a trailing or middle
+ * character of a token cannot be matched by a prefix query. Writing the text
+ * as space-separated unigrams and bigrams at build time makes every character
+ * and two-character window a normal FTS5 token, with no runtime dependency and
+ * no native library.
  */
 /**
  * CSS rule left over after the HTML strip, e.g. `p{color:#000}`.
@@ -102,11 +111,27 @@ internal fun bestUnitMatch(gloss: String, query: String, separator: String = GLO
 
 internal data class ReverseCandidate(val headword: String, val gloss: String)
 
+/** One indexed gloss unit, with the priority of the dictionary it came from. */
+internal data class UnitCandidate(
+    val headword: String,
+    val unit: String,
+    val unitOrd: Int = 0,
+    val dictIndex: Int = 0
+)
+
 internal data class RankedReverseHit(
     val headword: String,
     val snippet: String,
     val ratio: Double,
     val unitOrd: Int
+)
+
+internal data class RankedUnitHit(
+    val headword: String,
+    val snippet: String,
+    val ratio: Double,
+    val unitOrd: Int,
+    val dictIndex: Int
 )
 
 /** Short excerpt of the unit that made a hit, with the query in context. */
@@ -125,10 +150,97 @@ internal fun glossSnippet(unit: String, query: String): String {
 }
 
 /**
- * Rank reverse-lookup candidates by how completely the query covers a gloss
- * unit: exact units (ratio 1.0) first, then higher coverage, then earlier units
- * in the sense. Candidates below [minRatio] are dropped so examples that merely
- * mention the query never crowd out real definitions.
+ * Rank one row per gloss unit, deduplicated by headword and merged across all
+ * enabled dictionaries in one global pass. Order: coverage ratio desc, unit
+ * position asc, dictionary priority asc, then headword length/text. Units whose
+ * coverage is at or below [minRatio] are dropped so passing mentions in examples
+ * never crowd out real definitions.
+ */
+internal fun rankUnitCandidates(
+    candidates: List<UnitCandidate>,
+    query: String,
+    limit: Int,
+    minRatio: Double = MIN_HIT_RATIO
+): List<RankedUnitHit> {
+    if (query.isEmpty() || limit <= 0) return emptyList()
+    val best = LinkedHashMap<String, RankedUnitHit>()
+    for (c in candidates) {
+        if (c.unit.isEmpty() || !c.unit.contains(query)) continue
+        val ratio = query.length.toDouble() / c.unit.length
+        // Strictly greater: a unit half covered by the query (e.g. "他圆满支"
+        // for "圆满") is a passing mention, not a definition.
+        if (ratio <= minRatio) continue
+        val existing = best[c.headword]
+        if (existing != null && (existing.ratio > ratio ||
+                (existing.ratio == ratio && existing.unitOrd <= c.unitOrd))) continue
+        best[c.headword] = RankedUnitHit(
+            headword = c.headword,
+            snippet = glossSnippet(c.unit, query),
+            ratio = ratio,
+            unitOrd = c.unitOrd,
+            dictIndex = c.dictIndex
+        )
+    }
+    return best.values
+        .sortedWith(
+            compareByDescending<RankedUnitHit> { it.ratio }
+                .thenBy { it.unitOrd }
+                .thenBy { it.dictIndex }
+                .thenBy { it.headword.length }
+                .thenBy { it.headword }
+        )
+        .take(limit)
+}
+
+/**
+ * Space-separated unigrams and bigrams of every CJK run in [text], so unicode61
+ * indexes each character and adjacent pair as its own FTS5 token.
+ */
+internal fun indexTokens(text: String): String {
+    val out = StringBuilder()
+    var i = 0
+    while (i < text.length) {
+        if (!isHanChar(text[i])) {
+            i++
+            continue
+        }
+        var j = i
+        while (j < text.length && isHanChar(text[j])) j++
+        val run = text.substring(i, j)
+        for (k in run.indices) {
+            appendToken(out, run[k].toString())
+            if (k + 1 < run.length) appendToken(out, run.substring(k, k + 2))
+        }
+        i = j
+    }
+    return out.toString()
+}
+
+private fun appendToken(out: StringBuilder, token: String) {
+    if (out.isNotEmpty()) out.append(' ')
+    out.append(token)
+}
+
+private fun isHanChar(c: Char): Boolean = c.code in 0x3400..0x9FFF
+
+/**
+ * Pick a selective single-token MATCH expression that every unit containing
+ * [query] must also contain: the longest adjacent Han pair when available,
+ * otherwise a single Han character. Recall is a superset; the exact hit-ratio
+ * scorer filters it down afterwards.
+ */
+internal fun recallExpression(query: String): String? {
+    val grams = indexTokens(query).split(' ').filter { it.isNotEmpty() }
+    if (grams.isEmpty()) return null
+    val anchor = grams.firstOrNull { it.length >= 2 } ?: grams.last()
+    return "tokens : " + escapeFtsToken(anchor)
+}
+
+private fun escapeFtsToken(s: String): String = "\"" + s.replace("\"", "\"\"") + "\""
+
+/**
+ * Adapter over the `|`-joined gloss representation for tests and callers that
+ * still hold a whole sense; delegates to [rankUnitCandidates].
  */
 internal fun rankReverseHits(
     candidates: List<ReverseCandidate>,
@@ -137,32 +249,15 @@ internal fun rankReverseHits(
     minRatio: Double = MIN_HIT_RATIO,
     separator: String = GLOSS_SEPARATOR
 ): List<RankedReverseHit> {
-    if (query.isEmpty() || limit <= 0) return emptyList()
-    val best = LinkedHashMap<String, RankedReverseHit>()
+    val units = ArrayList<UnitCandidate>()
     for (c in candidates) {
-        val match = bestUnitMatch(c.gloss, query, separator) ?: continue
-        // Strictly greater: a unit half covered by the query (e.g. "他圆满支"
-        // for "圆满") is a passing mention, not a definition.
-        if (match.ratio <= minRatio) continue
-        val existing = best[c.headword]
-        if (existing != null && (existing.ratio > match.ratio ||
-                (existing.ratio == match.ratio && existing.unitOrd <= match.unitOrd))) continue
-        val unit = c.gloss.split(separator).getOrNull(match.unitOrd).orEmpty()
-        best[c.headword] = RankedReverseHit(
-            headword = c.headword,
-            snippet = glossSnippet(unit, query),
-            ratio = match.ratio,
-            unitOrd = match.unitOrd
-        )
+        c.gloss.split(separator).forEachIndexed { ord, unit ->
+            units.add(UnitCandidate(c.headword, unit, ord))
+        }
     }
-    return best.values
-        .sortedWith(
-            compareByDescending<RankedReverseHit> { it.ratio }
-                .thenBy { it.unitOrd }
-                .thenBy { it.headword.length }
-                .thenBy { it.headword }
-        )
-        .take(limit)
+    return rankUnitCandidates(units, query, limit, minRatio).map {
+        RankedReverseHit(it.headword, it.snippet, it.ratio, it.unitOrd)
+    }
 }
 
 object ChineseIndex {
@@ -174,7 +269,7 @@ object ChineseIndex {
      * one batch of work instead of the whole walk.
      */
     private const val BATCH = 2000
-    private const val SCHEMA_VERSION = "5"
+    private const val SCHEMA_VERSION = "6"
 
     /** `meta` keys that make a partial build resumable and a finished one detectable. */
     private const val META_SCHEMA = "schema_version"
@@ -192,6 +287,9 @@ object ChineseIndex {
     /** Most gloss units taken from one sense. */
     private const val MAX_GLOSS_UNITS = 10
 
+    /** Max candidate rows recalled per FTS5 expression before exact re-ranking. */
+    private const val RECALL_CAP = 6000
+
     /** Marker written for a dictionary that has no Chinese gloss at all. */
     private const val EMPTY_MARKER_SUFFIX = ".none"
 
@@ -206,8 +304,8 @@ object ChineseIndex {
 
     data class Stats(val senses: Int, val elapsedMs: Long)
 
-    /** A reverse-lookup hit plus the gloss unit that made it match. */
-    data class Hit(val headword: String, val snippet: String)
+    /** A reverse-lookup hit, the matched unit, and its dictionary's index. */
+    data class Hit(val headword: String, val snippet: String, val dictIndex: Int = 0)
 
     private class Reader(val db: SQLiteDatabase, val fts: Boolean) {
         // A rebuild replaces the file and asks for the handle to be closed. A
@@ -396,17 +494,17 @@ object ChineseIndex {
                 db.beginTransaction()
                 try {
                     val insert = db.compileStatement(
-                        "INSERT INTO zh(headword, sense, gloss, gloss_bi)" +
+                        "INSERT INTO zh_unit(headword, unit_ord, unit, tokens)" +
                             " VALUES(?,?,?,?)"
                     )
-                    forEachSense(source, resumedFrom) { at, headword, sense, plain ->
-                        val gloss = glossUnits(plain)
-                        if (gloss.isNotEmpty()) {
+                    forEachSense(source, resumedFrom) { at, headword, _, plain ->
+                        val units = glossUnitList(plain)
+                        for ((ord, unit) in units.withIndex()) {
                             insert.clearBindings()
                             insert.bindString(1, headword)
-                            insert.bindLong(2, sense.toLong())
-                            insert.bindString(3, gloss)
-                            insert.bindString(4, bigrams(gloss))
+                            insert.bindLong(2, ord.toLong())
+                            insert.bindString(3, unit)
+                            insert.bindString(4, indexTokens(unit))
                             insert.executeInsert()
                             rows++
                         }
@@ -442,12 +540,13 @@ object ChineseIndex {
                 throw IOException("No Chinese senses to index")
             }
 
-            // External-content tables are populated from zh in one pass.
+            // External-content tables are populated from zh_unit in one pass.
             if (ftsReady) {
                 try {
-                    db.execSQL("INSERT INTO zh_fts(zh_fts) VALUES('rebuild')")
+                    db.execSQL("INSERT INTO zh_unit_fts(zh_unit_fts) VALUES('rebuild')")
                 } catch (t: Throwable) {
                     Log.w(TAG, "FTS5 rebuild failed, falling back to LIKE", t)
+                    ftsReady = false
                 }
             }
             db.execSQL("INSERT OR REPLACE INTO meta(key,value) VALUES('$META_COMPLETED','1')")
@@ -481,13 +580,16 @@ object ChineseIndex {
     }
 
     private fun createTables(db: SQLiteDatabase, unit: String) {
+        // One row per gloss unit: the exact unit is kept for hit-ratio scoring
+        // and result rendering, while `tokens` carries unigrams and bigrams for
+        // FTS5 inverted recall on platforms with unicode61 only.
         db.execSQL(
-            """CREATE TABLE IF NOT EXISTS zh(
+            """CREATE TABLE IF NOT EXISTS zh_unit(
                    id INTEGER PRIMARY KEY,
                    headword TEXT NOT NULL,
-                   sense INTEGER NOT NULL,
-                   gloss TEXT NOT NULL,
-                   gloss_bi TEXT NOT NULL)"""
+                   unit_ord INTEGER NOT NULL,
+                   unit TEXT NOT NULL,
+                   tokens TEXT NOT NULL)"""
         )
         db.execSQL("CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT)")
         db.execSQL("INSERT OR REPLACE INTO meta(key,value) VALUES('$META_SCHEMA','$SCHEMA_VERSION')")
@@ -496,13 +598,10 @@ object ChineseIndex {
         db.execSQL("INSERT OR REPLACE INTO meta(key,value) VALUES('$META_PROCESSED','0')")
         db.execSQL("INSERT OR REPLACE INTO meta(key,value) VALUES('$META_ROWS','0')")
         try {
-            // The bigram copy of the gloss is all the FTS5 side needs: the full
-            // span text used to be stored twice as well, which doubled the file
-            // on disk for results that LIKE already ranks better.
             db.execSQL(
-                """CREATE VIRTUAL TABLE IF NOT EXISTS zh_fts USING fts5(
-                       gloss, gloss_bi,
-                       content='zh', content_rowid='id',
+                """CREATE VIRTUAL TABLE IF NOT EXISTS zh_unit_fts USING fts5(
+                       tokens,
+                       content='zh_unit', content_rowid='id',
                        tokenize='unicode61')"""
             )
         } catch (t: Throwable) {
@@ -517,7 +616,7 @@ object ChineseIndex {
     }
 
     private fun hasFts(db: SQLiteDatabase): Boolean = try {
-        db.rawQuery("SELECT 1 FROM sqlite_master WHERE name='zh_fts'", null)
+        db.rawQuery("SELECT 1 FROM sqlite_master WHERE name='zh_unit_fts'", null)
             .use { it.moveToFirst() }
     } catch (_: Throwable) {
         false
@@ -556,9 +655,13 @@ object ChineseIndex {
      * rather than the paragraph is what lets a query tell an actual definition
      * from a mention inside an example.
      */
-    internal fun glossUnits(plain: String): String {
+    internal fun glossUnits(plain: String): String =
+        glossUnitList(plain).joinToString(GLOSS_SEPARATOR)
+
+    /** Clean, ordered gloss units of one sense, ready to be stored as rows. */
+    internal fun glossUnitList(plain: String): List<String> {
         var text = stripMarkup(plain)
-        if (text.isBlank()) return ""
+        if (text.isBlank()) return emptyList()
         // Strip paired-bracket markup and source citations BEFORE splitting on
         // brackets, otherwise （甘肃版《藏汉词典》） would leave stray fragments
         // once parentheses become split boundaries.
@@ -577,7 +680,7 @@ object ChineseIndex {
             out.add(unit)
             if (out.size >= MAX_GLOSS_UNITS) break
         }
-        return out.joinToString(GLOSS_SEPARATOR)
+        return out.toList()
     }
 
     private fun stripMarkup(plain: String): String {
@@ -636,9 +739,11 @@ object ChineseIndex {
         if (source is DictionaryDb) "sense" else "headword"
 
     /**
-     * Merge results from the indexes of all enabled dictionaries. Each index
-     * ranks hits by gloss quality (see [lookupOne]). Deduplicates by headword so
-     * the first (highest priority) dictionary wins, and never exceeds [limit].
+     * Merge results from the indexes of all enabled dictionaries in one global
+     * ranking pass (coverage ratio, unit position, dictionary priority). The
+     * earlier per-dictionary loop let a poor hit in the first dictionary claim a
+     * slot before a far better hit in the second; here every dictionary's
+     * candidates compete on the same score.
      */
     fun lookup(
         context: Context,
@@ -648,102 +753,79 @@ object ChineseIndex {
     ): List<Hit> {
         val query = text.trim()
         if (query.isEmpty() || limit <= 0) return emptyList()
-        val out = linkedMapOf<String, String>()
-        for (id in ids) {
-            if (out.size >= limit) break
-            if (!exists(context, id)) continue
+        val candidates = ArrayList<UnitCandidate>()
+        ids.forEachIndexed { dictIndex, id ->
+            if (!exists(context, id)) return@forEachIndexed
             val file = path(context, id)
             // The handle can go stale between reader() and pinning it, in which
             // case reader() hands out a fresh one on the retry.
-            var handle = reader(file, id) ?: continue
+            var handle = reader(file, id) ?: return@forEachIndexed
             if (!acquire(handle)) {
-                handle = reader(file, id) ?: continue
-                if (!acquire(handle)) continue
+                handle = reader(file, id) ?: return@forEachIndexed
+                if (!acquire(handle)) return@forEachIndexed
             }
             try {
-                for ((headword, snippet) in lookupOne(handle, query, limit - out.size)) {
-                    if (out.size >= limit) break
-                    // putAll() would let a lower-priority dictionary overwrite an
-                    // earlier hit; keep the first one instead.
-                    if (!out.containsKey(headword)) out[headword] = snippet
-                }
+                collectCandidates(handle, query, dictIndex, candidates)
             } finally {
                 releaseRef(handle)
             }
         }
-        return out.map { Hit(it.key, it.value) }
+        return rankUnitCandidates(candidates, query, limit)
+            .map { Hit(it.headword, it.snippet, it.dictIndex) }
     }
 
-    private fun lookupOne(reader: Reader, query: String, limit: Int): Map<String, String> {
-        val candidates = ArrayList<ReverseCandidate>()
-        val single = query.length == 1 && isHan(query[0])
-        val contains = "%${escapeLike(query)}%"
-
-        // LIKE reads only the shadow index and never parses an MDX article, so
-        // gathering the candidate rows is cheap. Ranking by hit ratio and
-        // dropping low-coverage examples happens in rankReverseHits(); SQL did
-        // this with a fragile CASE/INSTR tier that ranked "大圆满" below 26 exact
-        // "圆满" glosses and buried རྫོགས་ཆེན at rank 69.
-        val likeSql = """SELECT z.headword, z.gloss
-                         FROM zh z
-                         WHERE z.gloss LIKE ? ESCAPE '\'
+    /**
+     * Inverted recall first: FTS5 MATCH returns only rows whose `tokens` contain
+     * a character or pair from the query (O(log N + hits)) instead of scanning
+     * every unit of every dictionary. On platforms without FTS5, degrade to a
+     * LIKE scan over the unit table. Exact hit-ratio scoring happens afterwards
+     * in [rankUnitCandidates].
+     */
+    private fun collectCandidates(
+        reader: Reader,
+        query: String,
+        dictIndex: Int,
+        out: MutableList<UnitCandidate>
+    ) {
+        val expr = recallExpression(query) ?: return
+        if (reader.fts) {
+            val sql = """SELECT u.headword, u.unit_ord, u.unit
+                         FROM zh_unit_fts f JOIN zh_unit u ON u.id=f.rowid
+                         WHERE zh_unit_fts MATCH ?
                          LIMIT ?"""
+            val c = try {
+                reader.db.rawQuery(sql, arrayOf(expr, RECALL_CAP.toString()))
+            } catch (t: Throwable) {
+                Log.w(TAG, "FTS5 recall failed: $expr", t)
+                null
+            }
+            if (c != null) {
+                c.use {
+                    while (it.moveToNext()) {
+                        val hw = it.getString(0) ?: continue
+                        out.add(
+                            UnitCandidate(
+                                hw, it.getString(2) ?: "", it.getInt(1), dictIndex
+                            )
+                        )
+                    }
+                }
+                return
+            }
+        }
+        val likeSql = """SELECT headword, unit_ord, unit FROM zh_unit
+                         WHERE unit LIKE ? ESCAPE '\' LIMIT ?"""
         val like = try {
-            reader.db.rawQuery(likeSql, arrayOf(contains, (limit * 40).toString()))
+            reader.db.rawQuery(likeSql, arrayOf("%${escapeLike(query)}%", RECALL_CAP.toString()))
         } catch (_: Throwable) {
             null
         }
         like?.use {
             while (it.moveToNext()) {
                 val hw = it.getString(0) ?: continue
-                candidates.add(ReverseCandidate(hw, it.getString(1) ?: ""))
+                out.add(UnitCandidate(hw, it.getString(2) ?: "", it.getInt(1), dictIndex))
             }
         }
-
-        // FTS5 only tops up candidates that LIKE may have missed because of its
-        // row cap; it is ranked through the same ratio scorer, never allowed to
-        // displace a better match.
-        if (reader.fts && candidates.size < limit * 40) {
-            val sql = """SELECT z.headword, z.gloss
-                         FROM zh_fts f JOIN zh z ON z.id=f.rowid
-                         WHERE zh_fts MATCH ?
-                         LIMIT ?"""
-            for (expr in expressionsFor(query, single)) {
-                val c = try {
-                    reader.db.rawQuery(sql, arrayOf(expr, (limit * 8).toString()))
-                } catch (t: Throwable) {
-                    Log.w(TAG, "FTS5 expression failed: $expr", t)
-                    continue
-                }
-                c.use {
-                    while (it.moveToNext()) {
-                        val hw = it.getString(0) ?: continue
-                        candidates.add(ReverseCandidate(hw, it.getString(1) ?: ""))
-                    }
-                }
-            }
-        }
-        return rankReverseHits(candidates, query, limit)
-            .associate { it.headword to it.snippet }
-    }
-
-    /**
-     * FTS5 expressions, best first. A quoted FTS5 phrase cannot take a trailing
-     * '*', so prefix tiers use bareword tokens.
-     */
-    private fun expressionsFor(query: String, single: Boolean): List<String> {
-        val out = mutableListOf<String>()
-        out.add("gloss : " + escapeFts(query))
-        val bi = bigrams(query)
-        if (single && bi.isNotEmpty()) {
-            out.add("gloss_bi : $bi*")
-        } else {
-            prefixToken(query)?.let { out.add("gloss : $it") }
-            if (bi.isNotEmpty()) {
-                out.add("gloss_bi : " + escapeFts(bi))
-            }
-        }
-        return out
     }
 
     private fun reader(p: String, id: String): Reader? = synchronized(this) {
@@ -778,7 +860,7 @@ object ChineseIndex {
                     db.close()
                     return@synchronized null
                 }
-                val hasRows = db.rawQuery("SELECT 1 FROM zh LIMIT 1", null)
+                val hasRows = db.rawQuery("SELECT 1 FROM zh_unit LIMIT 1", null)
                     .use { it.moveToFirst() }
                 if (!hasRows) {
                     db.close()
@@ -786,8 +868,8 @@ object ChineseIndex {
                 }
                 val fts = try {
                     // An unpopulated external-content table would make every
-                    // FTS5 tier return nothing; fall back to LIKE in that case.
-                    db.rawQuery("SELECT count(*) FROM zh_fts", null)
+                    // FTS5 recall return nothing; fall back to LIKE in that case.
+                    db.rawQuery("SELECT count(*) FROM zh_unit_fts", null)
                         .use { it.moveToFirst() && it.getLong(0) > 0 }
                 } catch (_: Throwable) {
                     false
@@ -816,42 +898,6 @@ object ChineseIndex {
         File(context.filesDir, fileName(id, FAIL_MARKER_SUFFIX)).delete()
         File(context.filesDir, fileName(id, EMPTY_MARKER_SUFFIX)).delete()
     }
-
-    /** Split CJK runs into overlapping space-separated bigrams. */
-    private fun bigrams(text: String): String {
-        val out = StringBuilder()
-        var i = 0
-        while (i < text.length) {
-            if (!isHan(text[i])) {
-                i++
-                continue
-            }
-            var j = i
-            while (j < text.length && isHan(text[j])) j++
-            val run = text.substring(i, j)
-            if (run.length == 1) {
-                if (out.isNotEmpty()) out.append(' ')
-                out.append(run)
-            } else {
-                for (k in 0 until run.length - 1) {
-                    if (out.isNotEmpty()) out.append(' ')
-                    out.append(run[k]).append(run[k + 1])
-                }
-            }
-            i = j
-        }
-        return out.toString()
-    }
-
-    private fun isHan(c: Char): Boolean = c.code in 0x3400..0x9FFF
-
-    private fun escapeFts(s: String) = "\"${s.replace("\"", "\"\"")}\""
-
-    /** Bareword prefix token: quoted FTS5 phrases cannot take a trailing '*'. */
-    private fun prefixToken(s: String): String? =
-        s.filter { it.isLetterOrDigit() }
-            .takeIf { it.isNotEmpty() }
-            ?.let { "$it*" }
 
     /** Escape LIKE wildcards so user input is matched literally. */
     private fun escapeLike(s: String) = s

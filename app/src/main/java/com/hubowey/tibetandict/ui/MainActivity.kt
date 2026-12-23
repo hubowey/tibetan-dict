@@ -97,6 +97,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.withStyle
@@ -110,6 +111,7 @@ import androidx.compose.ui.unit.dp
 import com.hubowey.tibetandict.R
 import com.hubowey.tibetandict.data.DictionaryCatalog
 import com.hubowey.tibetandict.data.DictionaryCatalogData
+import com.hubowey.tibetandict.data.DictionaryDb
 import com.hubowey.tibetandict.data.DictionaryManager
 import com.hubowey.tibetandict.data.DictionaryQuery
 import com.hubowey.tibetandict.data.Flashcard
@@ -1138,8 +1140,40 @@ class MainActivity : ComponentActivity() {
         queryText: String,
         modifier: Modifier = Modifier
     ) {
+        val context = LocalContext.current
+        val scope = rememberCoroutineScope()
+        val identity = remember(hit.headword, hit.snippet, hit.dictionaryId) {
+            "${hit.headword}\n${hit.snippet ?: ""}\n${hit.dictionaryId ?: ""}"
+        }
+        var expanded by remember(identity) { mutableStateOf(false) }
+        var fullSenses by remember(identity) { mutableStateOf<List<DictionaryDb.Sense>>(emptyList()) }
+        var loadingFull by remember(identity) { mutableStateOf(false) }
+
+        // Reverse hits carry only the matched gloss unit in the index; the full
+        // article is fetched from the owning dictionary when the user expands.
+        val senses = if (fullSenses.isNotEmpty()) fullSenses else hit.senses
+        val canExpand = senses.size > 1 || senses.any { it.plain.length > 160 } ||
+            hit.dictionaryId != null
+
+        fun toggleExpanded() {
+            if (expanded) {
+                expanded = false
+            } else {
+                expanded = true
+                if (hit.dictionaryId != null && hit.snippet != null && fullSenses.isEmpty()) {
+                    loadingFull = true
+                    scope.launch {
+                        fullSenses = DictionaryQuery.fullSenses(context, hit)
+                        loadingFull = false
+                    }
+                }
+            }
+        }
+
         Card(
-            modifier = modifier.fillMaxWidth(),
+            modifier = modifier
+                .fillMaxWidth()
+                .then(if (canExpand) Modifier.clickable { toggleExpanded() } else Modifier),
             shape = MaterialTheme.shapes.medium,
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -1166,18 +1200,42 @@ class MainActivity : ComponentActivity() {
                     HighlightedText(hit.snippet, queryText)
                     Spacer(Modifier.height(10.dp))
                 }
-                val senses = hit.senses.take(if (hit.snippet != null) 1 else 3)
-                if (senses.isEmpty()) {
+                val shown = when {
+                    hit.snippet != null -> if (expanded) senses else emptyList()
+                    expanded -> senses
+                    else -> senses.take(1)
+                }
+                if (shown.isEmpty() && hit.snippet == null && !loadingFull) {
                     Text("—", style = MaterialTheme.typography.bodyMedium)
                 } else {
-                    senses.forEachIndexed { index, sense ->
-                        if (index > 0) Spacer(Modifier.height(6.dp))
+                    shown.forEachIndexed { index, sense ->
+                        if (index > 0) Spacer(Modifier.height(8.dp))
                         Text(
-                            sense.plain.take(400),
+                            sense.plain,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = if (expanded) Int.MAX_VALUE else 6,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
+                }
+                if (loadingFull) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        stringResource(R.string.search_loading_full),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (canExpand) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        stringResource(
+                            if (expanded) R.string.search_show_less else R.string.search_show_full
+                        ),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary
+                    )
                 }
             }
         }
@@ -1225,6 +1283,7 @@ class MainActivity : ComponentActivity() {
         segmentKinds: List<String>,
         modifier: Modifier = Modifier
     ) {
+        var expandedIndex by remember { mutableIntStateOf(-1) }
         val wordBg = MaterialTheme.colorScheme.tertiaryContainer
         val wordFg = MaterialTheme.colorScheme.onTertiaryContainer
         val particleBg = MaterialTheme.colorScheme.surfaceContainerHigh
@@ -1262,27 +1321,37 @@ class MainActivity : ComponentActivity() {
             segments.forEachIndexed { index, (token, hit) ->
                 if (index > 0) SegmentDivider()
                 val isParticle = segmentKinds.getOrElse(index) { "WORD" } == "PARTICLE"
-                Row(
+                val meaning = when {
+                    isParticle -> stringResource(R.string.segment_particle)
+                    else -> hit?.senses?.joinToString("\n") { it.plain.trim() }
+                        ?.takeIf { it.isNotBlank() }
+                        ?: stringResource(R.string.segment_oov)
+                }
+                val canExpand = meaning.length > 80 || (hit?.senses?.size ?: 0) > 1
+                val expanded = expandedIndex == index
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .then(if (canExpand) Modifier.clickable {
+                            expandedIndex = if (expanded) -1 else index
+                        } else Modifier)
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
                 ) {
-                    Surface(
-                        modifier = Modifier.size(32.dp),
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                "${index + 1}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Surface(
+                            modifier = Modifier.size(32.dp),
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    "${index + 1}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
-                    }
-                    Spacer(Modifier.width(14.dp))
-                    Column(Modifier.weight(1f)) {
+                        Spacer(Modifier.width(14.dp))
                         Text(
                             token.trim(),
                             style = MaterialTheme.typography.titleMedium,
@@ -1290,18 +1359,26 @@ class MainActivity : ComponentActivity() {
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             } else {
                                 MaterialTheme.colorScheme.primary
-                            }
-                        )
-                        Text(
-                            when {
-                                isParticle -> stringResource(R.string.segment_particle)
-                                else -> hit?.senses?.firstOrNull()?.plain?.take(160)
-                                    ?: stringResource(R.string.segment_oov)
                             },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        meaning,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = if (expanded) Int.MAX_VALUE else 3,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (canExpand) {
+                        Text(
+                            stringResource(
+                                if (expanded) R.string.search_show_less else R.string.search_show_full
+                            ),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(top = 4.dp)
                         )
                     }
                 }

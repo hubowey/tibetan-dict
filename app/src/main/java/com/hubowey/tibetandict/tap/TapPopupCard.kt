@@ -7,8 +7,10 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 
 /**
@@ -82,11 +84,21 @@ class TapPopupCard(
         bodyView = TextView(context).apply {
             setTextColor(palette.onCard)
             textSize = 14f
-            maxLines = 10
-            ellipsize = android.text.TextUtils.TruncateAt.END
             setLineSpacing(3f * density, 1f)
         }
-        card.addView(bodyView, LinearLayout.LayoutParams(
+        val maxBodyHeight = (resources.displayMetrics.heightPixels * 0.55f).toInt()
+        card.addView(object : ScrollView(context) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+                if (measuredHeight > maxBodyHeight) {
+                    setMeasuredDimension(measuredWidth, maxBodyHeight)
+                }
+            }
+        }.apply {
+            addView(bodyView, ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ))
+        }, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ))
 

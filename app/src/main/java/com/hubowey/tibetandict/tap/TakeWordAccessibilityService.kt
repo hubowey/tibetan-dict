@@ -238,7 +238,8 @@ class TakeWordAccessibilityService : AccessibilityService() {
                 val kind = outcome.segmentKinds.getOrElse(index) { "WORD" }
                 val meaning = when {
                     kind == "PARTICLE" -> getString(R.string.segment_particle)
-                    else -> hit?.senses?.firstOrNull()?.plain?.take(160)
+                    else -> hit?.senses?.joinToString("\n") { it.plain.trim() }
+                        ?.takeIf { it.isNotBlank() }
                         ?: getString(R.string.segment_oov)
                 }
                 sb.append(token.trim()).append("  ->  ").append(meaning).append('\n')
@@ -250,12 +251,14 @@ class TakeWordAccessibilityService : AccessibilityService() {
         }
         for (hit in outcome.hits.take(8)) {
             sb.append('[').append(hit.headword).append("]\n")
-            hit.snippet?.take(160)?.let { sb.append(it).append('\n') }
+            hit.snippet?.let { sb.append(it).append('\n') }
             val senses = hit.senses.take(if (hit.snippet != null) 1 else 3)
+            val redundant = hit.snippet != null && senses.size == 1 &&
+                senses.first().plain.trim() == hit.snippet.trim()
             if (senses.isEmpty()) {
-                sb.append("—\n")
-            } else {
-                senses.forEach { sb.append(it.plain.take(400)).append('\n') }
+                if (hit.snippet == null) sb.append("—\n")
+            } else if (!redundant) {
+                senses.forEach { sb.append(it.plain.trim()).append('\n') }
             }
             sb.append('\n')
         }

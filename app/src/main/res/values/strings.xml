@@ -124,4 +124,7 @@
     <string name="about_open_failed">No browser available to open the link</string>
     <string name="search_index_building">Building the Chinese lookup index; results will appear when it finishes</string>
     <string name="search_index_partial">The Chinese index is still being built; these results may be incomplete</string>
+    <string name="search_show_full">Show full definition</string>
+    <string name="search_show_less">Show less</string>
+    <string name="search_loading_full">Loading full definition…</string>
 </resources>

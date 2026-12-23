@@ -25,8 +25,33 @@ object DictionaryQuery {
         val headword: String,
         val senses: List<DictionaryDb.Sense>,
         val tier: String,
-        val snippet: String? = null
+        val snippet: String? = null,
+        /** Id of the dictionary that owns this hit, for loading full senses on demand. */
+        val dictionaryId: String? = null
     )
+
+    /**
+     * Load the full senses of one reverse hit on the caller's background thread.
+     * The reverse index already has the matched gloss unit for the result card;
+     * only opening a hit needs the full article from its owning dictionary.
+     */
+    suspend fun fullSenses(context: Context, hit: Hit): List<DictionaryDb.Sense> =
+        withContext(Dispatchers.IO) {
+            val composite = DictionaryManager.active() as? CompositeDictionarySource
+            val children = composite?.children()
+            val ids = composite?.ids()
+            val index = if (children != null && ids != null && hit.dictionaryId != null) {
+                ids.indexOf(hit.dictionaryId).takeIf { it in children.indices }
+            } else {
+                null
+            }
+            val source = if (index != null) children!![index] else DictionaryManager.active()
+            try {
+                source?.lookupExact(hit.headword)?.senses.orEmpty()
+            } catch (_: Throwable) {
+                emptyList()
+            }
+        }
 
     data class Outcome(
         val direction: Direction = Direction.NONE,
@@ -189,7 +214,9 @@ object DictionaryQuery {
         }
 
         var building = false
-        val perDictionary = ids.mapIndexed { index, dictionaryId ->
+        val indexedIds = ArrayList<String>()
+        val fallback = ArrayList<List<Hit>>()
+        ids.forEachIndexed { index, dictionaryId ->
             // Touching ChineseIndex runs its class initialiser, and a failure
             // there used to escape as ExceptionInInitializerError straight to
             // the caller - which is what closed the search screen while the
@@ -198,20 +225,7 @@ object DictionaryQuery {
             val hasIndex = runCatching { ChineseIndex.hasUsableIndex(context, dictionaryId) }
                 .getOrDefault(false)
             if (hasIndex) {
-                try {
-                    ChineseIndex.lookup(context, text, limit, listOf(dictionaryId)).map { indexed ->
-                        val entry = try {
-                            children[index].lookupExact(indexed.headword)
-                        } catch (_: Throwable) {
-                            null
-                        }
-                        val senses = entry?.senses?.takeIf { it.isNotEmpty() }
-                            ?: listOf(DictionaryDb.Sense(indexed.snippet, indexed.snippet))
-                        Hit(indexed.headword, senses, "reverse", indexed.snippet)
-                    }
-                } catch (_: Throwable) {
-                    emptyList()
-                }
+                indexedIds.add(dictionaryId)
             } else {
                 // No finished shadow index for this dictionary. Returning
                 // nothing until the build ends is what left the screen on
@@ -224,15 +238,36 @@ object DictionaryQuery {
                     DictionaryManager.requestIndexRebuild(context)
                     building = true
                 }
-                try {
+                fallback.add(try {
                     children[index].lookupChinese(text, limit)
                         .map { Hit(it.headword, it.senses, "reverse") }
                 } catch (_: Throwable) {
                     emptyList()
-                }
+                })
             }
         }
-        return mergeReverseHits(perDictionary, limit) to building
+
+        // One global FTS5 recall + hit-ratio ranking across every indexed
+        // dictionary. The matched gloss unit is already the result snippet, so
+        // rendering it directly avoids up to `limit` random MDX article reads
+        // per keystroke; the full senses are loaded only when a hit is opened.
+        val indexed = if (indexedIds.isEmpty()) emptyList() else try {
+            // Preserve dictionary priority: ids is in enabled order, so pass
+            // them in that order for the tie-break inside ChineseIndex.lookup.
+            val ordered = ids.filter { it in indexedIds.toSet() }
+            ChineseIndex.lookup(context, text, limit, ordered).map { indexed ->
+                Hit(
+                    indexed.headword,
+                    listOf(DictionaryDb.Sense(indexed.snippet, indexed.snippet)),
+                    "reverse",
+                    indexed.snippet,
+                    dictionaryId = ordered.getOrNull(indexed.dictIndex)
+                )
+            }
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        return mergeReverseHits(listOf(indexed) + fallback, limit) to building
     }
 
     private fun isChineseInput(text: String): Boolean =

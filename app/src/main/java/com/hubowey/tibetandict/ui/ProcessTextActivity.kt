@@ -148,7 +148,8 @@ class ProcessTextActivity : ComponentActivity() {
                 val meaning = if (res.tier == "particle") {
                     getString(R.string.segment_particle)
                 } else {
-                    res.entry?.senses?.firstOrNull()?.plain?.take(80)
+                    res.entry?.senses?.joinToString("\n") { it.plain.trim() }
+                        ?.takeIf { it.isNotBlank() }
                 }
                 sb.append("  → ").append(meaning ?: "—").append("\n\n")
             }
