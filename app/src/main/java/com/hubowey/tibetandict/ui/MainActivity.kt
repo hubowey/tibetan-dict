@@ -8,6 +8,7 @@ import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -24,12 +25,9 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,11 +38,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -96,7 +92,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
@@ -116,7 +111,6 @@ import com.hubowey.tibetandict.data.FlashcardStore
 import com.hubowey.tibetandict.match.SegmentationSettings
 import com.hubowey.tibetandict.match.TibetanSegmenter
 import com.hubowey.tibetandict.tap.TakeWordAccessibilityService
-import com.hubowey.tibetandict.ui.theme.ThemePrefs
 import com.hubowey.tibetandict.ui.theme.TibetanDictTheme
 import com.hubowey.tibetandict.ui.theme.expressiveContentTransform
 import com.hubowey.tibetandict.ui.theme.expressiveFade
@@ -148,23 +142,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
 
         setContent {
-            // The colour choice lives in SharedPreferences, so it survives
-            // process restarts and is applied before the first frame.
-            var schemeName by remember { mutableStateOf(ThemePrefs.schemeName(this@MainActivity)) }
-            val dark = isSystemInDarkTheme()
-            TibetanDictTheme(
-                darkTheme = dark,
-                schemeOverride = ThemePrefs.colorScheme(schemeName, dark)
-            ) {
-                Root(
-                    schemeName = schemeName,
-                    onSchemeName = { next ->
-                        ThemePrefs.setSchemeName(this@MainActivity, next)
-                        schemeName = next
-                    }
-                )
+            TibetanDictTheme {
+                Root()
             }
         }
     }
@@ -176,10 +158,7 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun Root(
-        schemeName: String,
-        onSchemeName: (String) -> Unit
-    ) {
+    private fun Root() {
         val motion = MaterialTheme.motionScheme
         var showSplash by remember { mutableStateOf(true) }
         AnimatedContent(
@@ -190,7 +169,7 @@ class MainActivity : ComponentActivity() {
             if (splash) {
                 SplashScreen(onFinished = { showSplash = false })
             } else {
-                MainScreen(schemeName = schemeName, onSchemeName = onSchemeName)
+                MainScreen()
             }
         }
     }
@@ -320,10 +299,7 @@ class MainActivity : ComponentActivity() {
     // Material 3 1.5.0; everything else in this screen is stable.
     @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @Composable
-    private fun MainScreen(
-        schemeName: String,
-        onSchemeName: (String) -> Unit
-    ) {
+    private fun MainScreen() {
         val context = this@MainActivity
         val motion = MaterialTheme.motionScheme
         val snackbarHostState = remember { SnackbarHostState() }
@@ -617,7 +593,6 @@ class MainActivity : ComponentActivity() {
                                 SegmentationSettings.setPopupSeconds(context, seconds)
                             }
                         )
-                        ColorSchemeCard(name = schemeName, onName = onSchemeName)
                         DictionaryLibraryCard(
                             library = library,
                             onToggle = { id, on ->
@@ -771,69 +746,6 @@ class MainActivity : ComponentActivity() {
             shape = MaterialTheme.shapes.extraLarge,
             modifier = Modifier.fillMaxWidth()
         )
-    }
-
-    /**
-     * Colour source for the whole UI. Dynamic (wallpaper) colours stay the
-     * default; the presets are for devices where the wallpaper palette is not
-     * wanted.
-     */
-    @Composable
-    private fun ColorSchemeCard(name: String, onName: (String) -> Unit) {
-        Card(Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    stringResource(R.string.color_title),
-                    style = MaterialTheme.typography.titleMedium
-                )
-                Text(
-                    stringResource(R.string.color_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                ThemePrefs.COLOR_SCHEMES.forEach { option ->
-                    val selected = option.id == name
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable { onName(option.id) }
-                            .padding(horizontal = 8.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        // Swatch previews the palette the option would apply.
-                        val preview = ThemePrefs.colorScheme(option.id, isSystemInDarkTheme())
-                        Box(
-                            Modifier
-                                .size(26.dp)
-                                .clip(CircleShape)
-                                .background((preview ?: MaterialTheme.colorScheme).primary)
-                                .border(
-                                    width = 1.dp,
-                                    color = MaterialTheme.colorScheme.outlineVariant,
-                                    shape = CircleShape
-                                )
-                        )
-                        Text(
-                            stringResource(option.label),
-                            style = MaterialTheme.typography.bodyLarge,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (selected) {
-                            Icon(
-                                imageVector = Icons.Filled.Check,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
-                }
-            }
-        }
     }
 
     /**

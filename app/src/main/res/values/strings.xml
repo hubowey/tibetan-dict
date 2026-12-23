@@ -120,13 +120,6 @@
     <string name="about_github">GitHub repository</string>
     <string name="about_close">Close</string>
     <string name="about_open_failed">No browser available to open the link</string>
-    <string name="color_title">Colour scheme</string>
-    <string name="color_hint">Dynamic follows your wallpaper. Choose a preset to use a fixed palette instead.</string>
-    <string name="color_dynamic">Dynamic (wallpaper)</string>
-    <string name="color_lotus">Lotus</string>
-    <string name="color_vajra">Vajra blue</string>
-    <string name="color_marigold">Marigold</string>
-    <string name="color_slate">Slate</string>
     <string name="search_index_building">Building the Chinese lookup index; results will appear when it finishes</string>
     <string name="search_index_partial">The Chinese index is still being built; these results may be incomplete</string>
 </resources>
