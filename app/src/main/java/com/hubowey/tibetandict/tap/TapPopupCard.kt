@@ -15,7 +15,8 @@ import android.widget.TextView
  * Small, non-fullscreen result card for live caret lookups. It never dims the
  * screen and does not take focus, so typing in the underlying app continues
  * uninterrupted. Each update restarts the auto-hide timer, whose length comes
- * from the user setting, and touching the card pauses that timer.
+ * from the user setting; a touch restarts that delay on release, and holding a
+ * finger on the card keeps it open until the finger lifts.
  */
 class TapPopupCard(
     context: Context,
@@ -32,6 +33,10 @@ class TapPopupCard(
     private val bodyView: TextView
 
     init {
+        // Consume touches so ACTION_UP / ACTION_CANCEL always reach this card;
+        // without a consumer the sequence ended at ACTION_DOWN and touching
+        // stayed true, so the popup never auto-hid again after a tap.
+        isClickable = true
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
@@ -109,11 +114,11 @@ class TapPopupCard(
     }
 
     /**
-     * Observes touches without consuming them, so scrolling and the close
-     * button keep working. A card that hides itself while the reader is
-     * scrolling is unreadable, hence the pause until the finger lifts.
+     * Track the whole touch sequence regardless of which child consumes it.
+     * Holding the finger down cancels the pending hide; releasing restarts the
+     * configured delay from that moment, so every tap gives a fresh window.
      */
-    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 touching = true
@@ -124,7 +129,7 @@ class TapPopupCard(
                 restartAutoHide()
             }
         }
-        return false
+        return super.dispatchTouchEvent(ev)
     }
 
     override fun onDetachedFromWindow() {
