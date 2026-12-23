@@ -5,8 +5,6 @@ import android.database.sqlite.SQLiteDatabase
 import android.util.Log
 import java.io.File
 import java.io.IOException
-import kotlin.math.max
-import kotlin.math.min
 
 /**
  * A lightweight Chinese reverse-lookup index (a "shadow index") built once per
@@ -32,6 +30,12 @@ import kotlin.math.min
  * the whole sense paragraph next to the gloss units - LIKE already ranks the
  * gloss units better, and the extra two columns doubled the file on disk.
  *
+ * Version 5 splits glosses on brackets as well as punctuation so a parenthetical
+ * note like `大圆满 ( 红教密法之一 )` yields the clean unit `大圆满`. Lookups now
+ * rank hits by the share of a unit covered by the query (exact unit first), and
+ * drop units with too little coverage so example sentences do not crowd out real
+ * definitions.
+ *
  * The bigram column works around a real limitation: platform SQLite cannot
  * register custom FTS5 tokenizers, and unicode61 keeps a run of consecutive
  * CJK characters in a single token, so a trailing or middle character of a
@@ -48,6 +52,119 @@ import kotlin.math.min
  */
 internal const val CSS_BLOCK_PATTERN = "p\\{[^}]*\\}"
 
+/** Separator that keeps the individual gloss units of one sense apart. */
+internal const val GLOSS_SEPARATOR = "|"
+
+/**
+ * Minimum share of a gloss unit covered by the query for a reverse-lookup hit
+ * to be shown. A unit equal to the query scores 1.0, "大圆满" for "圆满" scores
+ * 0.67, while an example such as "他圆满支" scores 0.5 or less and is dropped.
+ */
+internal const val MIN_HIT_RATIO = 0.5
+
+/** Split a sense paragraph on punctuation and brackets that separate glosses. */
+internal fun splitSenseChunks(text: String): List<String> {
+    val out = ArrayList<String>()
+    var start = 0
+    for (i in text.indices) {
+        val c = text[i]
+        val cut = c == '\n' || c == '。' || c == '；' || c == ';' || c == '，' || c == ',' ||
+            c == '、' || c == '：' || c == ':' || c == '！' || c == '？' || c == '|' ||
+            c == '(' || c == ')' || c == '（' || c == '）'
+        if (cut) {
+            if (i > start) out.add(text.substring(start, i))
+            start = i + 1
+        }
+    }
+    if (start < text.length) out.add(text.substring(start))
+    return out
+}
+
+/** Best gloss unit match: ratio = query length / unit length, unit position, offset. */
+internal data class UnitMatch(val ratio: Double, val unitOrd: Int, val offset: Int)
+
+internal fun bestUnitMatch(gloss: String, query: String, separator: String = GLOSS_SEPARATOR): UnitMatch? {
+    var best: UnitMatch? = null
+    var ord = 0
+    for (unit in gloss.split(separator)) {
+        val at = unit.indexOf(query)
+        if (at >= 0 && unit.isNotEmpty()) {
+            val ratio = query.length.toDouble() / unit.length
+            val prev = best
+            if (prev == null || ratio > prev.ratio || (ratio == prev.ratio && ord < prev.unitOrd)) {
+                best = UnitMatch(ratio, ord, at)
+            }
+        }
+        ord++
+    }
+    return best
+}
+
+internal data class ReverseCandidate(val headword: String, val gloss: String)
+
+internal data class RankedReverseHit(
+    val headword: String,
+    val snippet: String,
+    val ratio: Double,
+    val unitOrd: Int
+)
+
+/** Short excerpt of the unit that made a hit, with the query in context. */
+internal fun glossSnippet(unit: String, query: String): String {
+    val at = unit.indexOf(query)
+    val body = if (at < 0) {
+        unit.take(120)
+    } else {
+        val start = maxOf(0, at - 12)
+        val end = minOf(unit.length, at + query.length + 36)
+        (if (start > 0) "…" else "") +
+            unit.substring(start, end).trim() +
+            (if (end < unit.length) "…" else "")
+    }
+    return body.replace(GLOSS_SEPARATOR, "；")
+}
+
+/**
+ * Rank reverse-lookup candidates by how completely the query covers a gloss
+ * unit: exact units (ratio 1.0) first, then higher coverage, then earlier units
+ * in the sense. Candidates below [minRatio] are dropped so examples that merely
+ * mention the query never crowd out real definitions.
+ */
+internal fun rankReverseHits(
+    candidates: List<ReverseCandidate>,
+    query: String,
+    limit: Int,
+    minRatio: Double = MIN_HIT_RATIO,
+    separator: String = GLOSS_SEPARATOR
+): List<RankedReverseHit> {
+    if (query.isEmpty() || limit <= 0) return emptyList()
+    val best = LinkedHashMap<String, RankedReverseHit>()
+    for (c in candidates) {
+        val match = bestUnitMatch(c.gloss, query, separator) ?: continue
+        // Strictly greater: a unit half covered by the query (e.g. "他圆满支"
+        // for "圆满") is a passing mention, not a definition.
+        if (match.ratio <= minRatio) continue
+        val existing = best[c.headword]
+        if (existing != null && (existing.ratio > match.ratio ||
+                (existing.ratio == match.ratio && existing.unitOrd <= match.unitOrd))) continue
+        val unit = c.gloss.split(separator).getOrNull(match.unitOrd).orEmpty()
+        best[c.headword] = RankedReverseHit(
+            headword = c.headword,
+            snippet = glossSnippet(unit, query),
+            ratio = match.ratio,
+            unitOrd = match.unitOrd
+        )
+    }
+    return best.values
+        .sortedWith(
+            compareByDescending<RankedReverseHit> { it.ratio }
+                .thenBy { it.unitOrd }
+                .thenBy { it.headword.length }
+                .thenBy { it.headword }
+        )
+        .take(limit)
+}
+
 object ChineseIndex {
 
     private const val TAG = "ChineseIndex"
@@ -57,7 +174,7 @@ object ChineseIndex {
      * one batch of work instead of the whole walk.
      */
     private const val BATCH = 2000
-    private const val SCHEMA_VERSION = "4"
+    private const val SCHEMA_VERSION = "5"
 
     /** `meta` keys that make a partial build resumable and a finished one detectable. */
     private const val META_SCHEMA = "schema_version"
@@ -68,9 +185,6 @@ object ChineseIndex {
     private const val META_COMPLETED = "completed"
     private const val PHASE_SCAN = "scan"
     private const val PHASE_FTS = "fts"
-
-    /** Separator that keeps the individual gloss units of one sense apart. */
-    private const val GLOSS_SEPARATOR = "|"
 
     /** Longest gloss unit kept in the index; longer ones are truncated. */
     private const val MAX_GLOSS_CHARS = 40
@@ -442,11 +556,22 @@ object ChineseIndex {
      * rather than the paragraph is what lets a query tell an actual definition
      * from a mention inside an example.
      */
-    private fun glossUnits(plain: String): String {
-        val text = stripMarkup(plain)
+    internal fun glossUnits(plain: String): String {
+        var text = stripMarkup(plain)
         if (text.isBlank()) return ""
+        // Strip paired-bracket markup and source citations BEFORE splitting on
+        // brackets, otherwise （甘肃版《藏汉词典》） would leave stray fragments
+        // once parentheses become split boundaries.
+        text = SOURCE_NOTE.replace(text, " ")
+        text = BRACKET_MARKER.replace(text, " ")
+        text = ENUM_MARKER.replace(text, " ")
+        text = NUMBER_MARKER.replace(text, " ")
+        // Examples carry the Tibetan phrase they illustrate; the Chinese
+        // remainder ("井水") is still a useful unit, so keep it and drop only
+        // the Tibetan itself.
+        text = TIBETAN.replace(text, " ")
         val out = LinkedHashSet<String>()
-        for (chunk in splitChunks(text)) {
+        for (chunk in splitSenseChunks(text)) {
             val unit = cleanUnit(chunk)
             if (unit.isEmpty() || unit in NOISE_UNITS) continue
             out.add(unit)
@@ -461,35 +586,10 @@ object ChineseIndex {
         return text.trim()
     }
 
-    /** Split a sense on the punctuation that separates glosses and examples. */
-    private fun splitChunks(text: String): List<String> {
-        val out = ArrayList<String>()
-        var start = 0
-        for (i in text.indices) {
-            val c = text[i]
-            val cut = c == '\n' || c == '。' || c == '；' || c == ';' || c == '，' || c == ',' ||
-                c == '、' || c == '：' || c == ':' || c == '！' || c == '？' || c == '|'
-            if (cut) {
-                if (i > start) out.add(text.substring(start, i))
-                start = i + 1
-            }
-        }
-        if (start < text.length) out.add(text.substring(start))
-        return out
-    }
-
-    /** Turn one raw chunk into a clean Chinese gloss unit (empty when worthless). */
+    /** Turn one split chunk into a clean Chinese gloss unit (empty when worthless). */
     private fun cleanUnit(chunk: String): String {
         if (chunk.isBlank()) return ""
-        var s = BRACKET_MARKER.replace(chunk, " ")
-        s = ENUM_MARKER.replace(s, " ")
-        s = NUMBER_MARKER.replace(s, " ")
-        s = SOURCE_NOTE.replace(s, " ")
-        // Examples carry the Tibetan phrase they illustrate; the Chinese
-        // remainder ("井水") is still a useful unit, so keep it and drop only
-        // the Tibetan itself.
-        s = TIBETAN.replace(s, " ")
-        s = SPACES.replace(s, " ").trim()
+        var s = SPACES.replace(chunk, " ").trim()
         s = s.trim('。', '；', ';', '，', ',', '、', '：', ':', '(', ')', '（', '）', '《', '》', '“', '”', '"')
         if (s.length == 1 && s in NOISE_UNITS) return ""
         if (s.length > MAX_GLOSS_CHARS) s = s.substring(0, MAX_GLOSS_CHARS)
@@ -575,74 +675,56 @@ object ChineseIndex {
     }
 
     private fun lookupOne(reader: Reader, query: String, limit: Int): Map<String, String> {
-        val out = linkedMapOf<String, String>()
+        val candidates = ArrayList<ReverseCandidate>()
         val single = query.length == 1 && isHan(query[0])
-        val unit = "%$GLOSS_SEPARATOR${escapeLike(query)}$GLOSS_SEPARATOR%"
         val contains = "%${escapeLike(query)}%"
-        // Position of the matching unit inside gloss: the first unit is the
-        // primary sense, so "月" puts ཟླ་བ (月 | 月亮 | 月 份) ahead of an entry
-        // that only lists 月 as its fifth gloss.
-        val unitAt = "$GLOSS_SEPARATOR$query$GLOSS_SEPARATOR"
 
-        // Exact substring ranking runs FIRST. It used to run last, so a weak FTS
-        // tier could claim a headword and then block the far better exact match
-        // from ever replacing it: results depended on which phrases FTS5 happened
-        // to tokenise, which is what made the reverse lookup look completely
-        // wrong. LIKE reads only the shadow index and never parses an MDX
-        // article, so the full scan is cheap.
-        val likeSql = """SELECT z.headword, z.gloss,
-                            CASE
-                                WHEN '$GLOSS_SEPARATOR' || z.gloss ||
-                                     '$GLOSS_SEPARATOR' LIKE ? ESCAPE '\' THEN 0
-                                WHEN z.gloss LIKE ? ESCAPE '\' THEN 1
-                                ELSE 2
-                            END AS tier,
-                            INSTR('$GLOSS_SEPARATOR' || z.gloss ||
-                                  '$GLOSS_SEPARATOR', ?) AS pos
+        // LIKE reads only the shadow index and never parses an MDX article, so
+        // gathering the candidate rows is cheap. Ranking by hit ratio and
+        // dropping low-coverage examples happens in rankReverseHits(); SQL did
+        // this with a fragile CASE/INSTR tier that ranked "大圆满" below 26 exact
+        // "圆满" glosses and buried རྫོགས་ཆེན at rank 69.
+        val likeSql = """SELECT z.headword, z.gloss
                          FROM zh z
                          WHERE z.gloss LIKE ? ESCAPE '\'
-                         ORDER BY tier, pos, LENGTH(z.headword), LENGTH(z.gloss)
                          LIMIT ?"""
-        val exact = try {
-            reader.db.rawQuery(
-                likeSql,
-                arrayOf(unit, contains, unitAt, contains, limit.toString())
-            )
+        val like = try {
+            reader.db.rawQuery(likeSql, arrayOf(contains, (limit * 40).toString()))
         } catch (_: Throwable) {
             null
         }
-        exact?.use {
+        like?.use {
             while (it.moveToNext()) {
                 val hw = it.getString(0) ?: continue
-                if (!out.containsKey(hw)) out[hw] = snippet(it.getString(1) ?: "", query)
+                candidates.add(ReverseCandidate(hw, it.getString(1) ?: ""))
             }
         }
 
-        // FTS5 is only an accelerator now: it tops up the remaining budget and
-        // can never displace an exact match.
-        if (reader.fts && out.size < limit) {
+        // FTS5 only tops up candidates that LIKE may have missed because of its
+        // row cap; it is ranked through the same ratio scorer, never allowed to
+        // displace a better match.
+        if (reader.fts && candidates.size < limit * 40) {
             val sql = """SELECT z.headword, z.gloss
                          FROM zh_fts f JOIN zh z ON z.id=f.rowid
                          WHERE zh_fts MATCH ?
-                         ORDER BY LENGTH(z.headword), LENGTH(z.gloss)
                          LIMIT ?"""
             for (expr in expressionsFor(query, single)) {
-                if (out.size >= limit) break
                 val c = try {
-                    reader.db.rawQuery(sql, arrayOf(expr, (limit * 4).toString()))
+                    reader.db.rawQuery(sql, arrayOf(expr, (limit * 8).toString()))
                 } catch (t: Throwable) {
                     Log.w(TAG, "FTS5 expression failed: $expr", t)
                     continue
                 }
                 c.use {
-                    while (it.moveToNext() && out.size < limit) {
+                    while (it.moveToNext()) {
                         val hw = it.getString(0) ?: continue
-                        if (!out.containsKey(hw)) out[hw] = snippet(it.getString(1) ?: "", query)
+                        candidates.add(ReverseCandidate(hw, it.getString(1) ?: ""))
                     }
                 }
             }
         }
-        return out
+        return rankReverseHits(candidates, query, limit)
+            .associate { it.headword to it.snippet }
     }
 
     /**
@@ -777,15 +859,4 @@ object ChineseIndex {
         .replace("%", "\\%")
         .replace("_", "\\_")
 
-    /** Short excerpt of the matching gloss unit, for the result card. */
-    private fun snippet(gloss: String, query: String): String {
-        val at = gloss.indexOf(query)
-        if (at < 0) return gloss.take(120).replace(GLOSS_SEPARATOR, "；")
-        val start = max(0, at - 12)
-        val end = min(gloss.length, at + query.length + 36)
-        val prefix = if (start > 0) "…" else ""
-        val suffix = if (end < gloss.length) "…" else ""
-        val body = gloss.substring(start, end).trim().replace(GLOSS_SEPARATOR, "；")
-        return prefix + body + suffix
-    }
 }
