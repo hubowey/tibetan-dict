@@ -117,7 +117,6 @@
     <string name="flashcard_remembered">I remembered</string>
     <string name="flashcard_remove">Remove flashcard</string>
     <string name="about_version">Version %1$s</string>
-    <string name="about_credits">Open source components</string>
     <string name="about_github">GitHub repository</string>
     <string name="about_close">Close</string>
     <string name="about_open_failed">No browser available to open the link</string>
