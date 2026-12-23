@@ -1003,6 +1003,10 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                     } else {
+                        val notice = outcome.notice
+                        if (notice != null) {
+                            item { InfoText(notice, Modifier.fillMaxWidth()) }
+                        }
                         item { SectionLabel(stringResource(R.string.search_results, outcome.hits.size)) }
                         items(outcome.hits.size) { index ->
                             HitCard(

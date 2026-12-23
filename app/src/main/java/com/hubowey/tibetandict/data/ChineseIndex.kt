@@ -26,6 +26,12 @@ import kotlin.math.min
  * the gloss - unit equals query, gloss contains query, only an example contains
  * it - and ties are broken by gloss length, so the most specific headword wins.
  *
+ * Version 4 makes the build survivable and resumable: the processed count is
+ * committed with the rows, an interrupted build continues where it stopped, and
+ * only an index marked as completed is served to queries. It also stops storing
+ * the whole sense paragraph next to the gloss units - LIKE already ranks the
+ * gloss units better, and the extra two columns doubled the file on disk.
+ *
  * The bigram column works around a real limitation: platform SQLite cannot
  * register custom FTS5 tokenizers, and unicode61 keeps a run of consecutive
  * CJK characters in a single token, so a trailing or middle character of a
@@ -45,8 +51,23 @@ internal const val CSS_BLOCK_PATTERN = "p\\{[^}]*\\}"
 object ChineseIndex {
 
     private const val TAG = "ChineseIndex"
-    private const val BATCH = 5000
-    private const val SCHEMA_VERSION = "3"
+
+    /**
+     * Senses per committed batch. Small enough that an interrupted build loses
+     * one batch of work instead of the whole walk.
+     */
+    private const val BATCH = 2000
+    private const val SCHEMA_VERSION = "4"
+
+    /** `meta` keys that make a partial build resumable and a finished one detectable. */
+    private const val META_SCHEMA = "schema_version"
+    private const val META_UNIT = "unit"
+    private const val META_PHASE = "phase"
+    private const val META_PROCESSED = "processed"
+    private const val META_ROWS = "rows"
+    private const val META_COMPLETED = "completed"
+    private const val PHASE_SCAN = "scan"
+    private const val PHASE_FTS = "fts"
 
     /** Separator that keeps the individual gloss units of one sense apart. */
     private const val GLOSS_SEPARATOR = "|"
@@ -62,6 +83,12 @@ object ChineseIndex {
 
     /** How long such a dictionary is left alone before a rebuild is retried. */
     private const val EMPTY_RETRY_MS = 7L * 24 * 60 * 60 * 1000
+
+    /** Marker written after a build failed, so it is not retried on every query. */
+    private const val FAIL_MARKER_SUFFIX = ".fail"
+
+    /** How long a failed dictionary is left alone before its build is retried. */
+    private const val FAIL_RETRY_MS = 24L * 60 * 60 * 1000
 
     data class Stats(val senses: Int, val elapsedMs: Long)
 
@@ -160,23 +187,53 @@ object ChineseIndex {
     /**
      * True when a build is worth attempting.
      *
-     * A dictionary that contains no Chinese gloss leaves a marker, so it is not
-     * walked from scratch on every launch. That walk used to run in front of the
-     * dictionaries that do have Chinese glosses and starve their rebuild, and
-     * until a rebuild finished every Chinese query fell back to the unranked
-     * MDX scan.
+     * Three markers keep this from turning into a build that restarts forever:
+     * a dictionary with no Chinese gloss leaves an empty marker, a dictionary
+     * whose build failed leaves a fail marker, and both are ignored for a while.
+     * A partial `.build` file is never a reason to start over - [rebuild]
+     * continues it from the last committed sense.
      */
     fun needsRebuild(context: Context, id: String): Boolean {
         if (hasUsableIndex(context, id)) return false
-        val marker = File(context.filesDir, fileName(id, EMPTY_MARKER_SUFFIX))
-        if (!marker.isFile) return true
-        return System.currentTimeMillis() - marker.lastModified() > EMPTY_RETRY_MS
+        val files = context.filesDir
+        if (recent(File(files, fileName(id, FAIL_MARKER_SUFFIX)), FAIL_RETRY_MS)) return false
+        if (recent(File(files, fileName(id, EMPTY_MARKER_SUFFIX)), EMPTY_RETRY_MS)) return false
+        return true
+    }
+
+    private fun recent(file: File, window: Long): Boolean =
+        file.isFile && System.currentTimeMillis() - file.lastModified() < window
+
+    /**
+     * Record a failed build so [needsRebuild] backs off instead of rebuilding on
+     * every Chinese query. A dictionary that threw half way through used to be
+     * retried by the next query, so the screen stayed on "building index" for as
+     * long as the user kept typing.
+     */
+    fun markFailed(context: Context, id: String, cause: Throwable) {
+        val marker = File(context.filesDir, fileName(id, FAIL_MARKER_SUFFIX))
+        runCatching {
+            marker.writeText(
+                "${System.currentTimeMillis()}\n${cause.javaClass.name}\n${cause.message ?: ""}"
+            )
+        }.onFailure { Log.w(TAG, "Cannot record index failure for $id", it) }
     }
 
     /**
-     * Rebuild the index into a temporary file and atomically replace the old
-     * one. [onProgress] reports the number of indexed senses on the caller's
-     * thread (already a background thread); the caller decides how to display it.
+     * Build, or continue, the index in a temporary file and swap it in only once
+     * it is complete.
+     *
+     * The build is resumable. Every [BATCH] senses the processed count is
+     * committed to `meta` inside the same transaction as the rows, and the next
+     * call continues from that count instead of from the first headword, so a
+     * kill costs one batch rather than the entire walk. The unfinished file is
+     * kept on disk between such attempts.
+     *
+     * Only an index carrying [META_COMPLETED] is served to queries, so a
+     * half-built file can never be mistaken for the finished answer.
+     *
+     * [onProgress] reports the number of processed senses on the caller's thread
+     * (already a background thread); the caller decides how to display it.
      */
     fun rebuild(
         context: Context,
@@ -185,82 +242,89 @@ object ChineseIndex {
         onProgress: (Int) -> Unit = {}
     ): Stats {
         val started = System.currentTimeMillis()
-        val build = File(context.filesDir, fileName(id, ".build"))
-        val target = File(context.filesDir, fileName(id))
-        if (build.exists() && !build.delete()) {
-            throw IOException("Cannot replace the existing index build file")
+        val files = context.filesDir
+        val build = File(files, fileName(id, ".build"))
+        val target = File(files, fileName(id))
+        val unit = enumUnit(source)
+
+        // A file written by another schema - or by another backend, which counts
+        // its rows differently - cannot be continued: its processed count means
+        // something else. Start over in that case.
+        val previous = readMeta(build)
+        val resume = previous[META_SCHEMA] == SCHEMA_VERSION && previous[META_UNIT] == unit
+        if (build.exists() && !resume) {
+            if (!build.delete()) throw IOException("Cannot replace the existing index build file")
         }
 
-        var count = 0
-        var rows = 0
+        val phase = if (resume) previous[META_PHASE] else null
+        val resumedFrom = if (resume) (previous[META_PROCESSED]?.toIntOrNull() ?: 0) else 0
+        // Row level resume is exact for the SQLite backend. For MDX one headword
+        // may carry several senses, so the last headword is walked again rather
+        // than skipped (a repeated row is deduplicated by headword at query time,
+        // a skipped one would silently lose senses).
+        val exactResume = source is DictionaryDb
+        var processed = resumedFrom
+        var rows = if (resume) (previous[META_ROWS]?.toIntOrNull() ?: 0) else 0
         var ftsReady = false
+
         val db = SQLiteDatabase.openOrCreateDatabase(build.absolutePath, null)
         try {
             db.execSQL("PRAGMA journal_mode=OFF")
             db.execSQL("PRAGMA synchronous=OFF")
-            db.execSQL(
-                """CREATE TABLE zh(
-                       id INTEGER PRIMARY KEY,
-                       headword TEXT NOT NULL,
-                       sense INTEGER NOT NULL,
-                       gloss TEXT NOT NULL,
-                       gloss_bi TEXT NOT NULL,
-                       plain TEXT NOT NULL,
-                       plain_bi TEXT NOT NULL)"""
-            )
-            db.execSQL("CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT)")
-            try {
-                db.execSQL(
-                    """CREATE VIRTUAL TABLE zh_fts USING fts5(
-                           gloss, gloss_bi, plain_bi,
-                           content='zh', content_rowid='id',
-                           tokenize='unicode61')"""
-                )
-                ftsReady = true
-            } catch (t: Throwable) {
-                Log.w(TAG, "FTS5 unavailable, falling back to LIKE lookups", t)
+            if (!resume) {
+                processed = 0
+                rows = 0
+                createTables(db, unit)
             }
 
-            db.beginTransaction()
-            try {
-                val insert = db.compileStatement(
-                    "INSERT INTO zh(id, headword, sense, gloss, gloss_bi, plain, plain_bi)" +
-                        " VALUES(?,?,?,?,?,?,?)"
-                )
-                var rowId = 1L
-                forEachSense(source) { headword, plain ->
-                    val gloss = glossUnits(plain)
-                    if (gloss.isNotEmpty()) {
-                        insert.clearBindings()
-                        insert.bindLong(1, rowId++)
-                        insert.bindString(2, headword)
-                        insert.bindLong(3, count.toLong())
-                        insert.bindString(4, gloss)
-                        insert.bindString(5, bigrams(gloss))
-                        insert.bindString(6, plain)
-                        insert.bindString(7, bigrams(plain))
-                        insert.executeInsert()
-                        rows++
+            if (phase != PHASE_FTS) {
+                var pending = 0
+                db.beginTransaction()
+                try {
+                    val insert = db.compileStatement(
+                        "INSERT INTO zh(headword, sense, gloss, gloss_bi)" +
+                            " VALUES(?,?,?,?)"
+                    )
+                    forEachSense(source, resumedFrom) { at, headword, sense, plain ->
+                        val gloss = glossUnits(plain)
+                        if (gloss.isNotEmpty()) {
+                            insert.clearBindings()
+                            insert.bindString(1, headword)
+                            insert.bindLong(2, sense.toLong())
+                            insert.bindString(3, gloss)
+                            insert.bindString(4, bigrams(gloss))
+                            insert.executeInsert()
+                            rows++
+                        }
+                        processed = if (exactResume) at + 1 else at
+                        pending++
+                        if (pending >= BATCH) {
+                            writeMeta(db, processed, rows)
+                            db.setTransactionSuccessful()
+                            db.endTransaction()
+                            db.beginTransaction()
+                            pending = 0
+                            onProgress(processed)
+                        }
                     }
-                    count++
-                    if (count % BATCH == 0) {
-                        onProgress(count)
-                        db.setTransactionSuccessful()
-                        db.endTransaction()
-                        db.beginTransaction()
-                    }
+                    writeMeta(db, processed, rows)
+                    db.setTransactionSuccessful()
+                } finally {
+                    if (db.inTransaction()) db.endTransaction()
                 }
-                db.setTransactionSuccessful()
-            } finally {
-                if (db.inTransaction()) db.endTransaction()
+                db.execSQL(
+                    "INSERT OR REPLACE INTO meta(key,value) VALUES('$META_PHASE','$PHASE_FTS')"
+                )
             }
+
+            ftsReady = hasFts(db)
             if (rows == 0) {
                 // English-only dictionaries have nothing to reverse-index; the
                 // marker stops every launch from re-walking 100k headwords.
                 runCatching {
-                    File(context.filesDir, fileName(id, EMPTY_MARKER_SUFFIX))
-                        .writeText("no-chinese")
+                    File(files, fileName(id, EMPTY_MARKER_SUFFIX)).writeText("no-chinese")
                 }
+                build.delete()
                 throw IOException("No Chinese senses to index")
             }
 
@@ -272,7 +336,7 @@ object ChineseIndex {
                     Log.w(TAG, "FTS5 rebuild failed, falling back to LIKE", t)
                 }
             }
-            db.execSQL("INSERT INTO meta(key,value) VALUES('schema_version','$SCHEMA_VERSION')")
+            db.execSQL("INSERT OR REPLACE INTO meta(key,value) VALUES('$META_COMPLETED','1')")
         } finally {
             db.close()
         }
@@ -282,7 +346,7 @@ object ChineseIndex {
         }
         // Keep the previous index around until the new one is in place, so a
         // failed rename leaves a usable index instead of none at all.
-        val backup = File(context.filesDir, fileName(id, ".old"))
+        val backup = File(files, fileName(id, ".old"))
         if (backup.exists()) backup.delete()
         val hadTarget = target.exists()
         if (hadTarget && !target.renameTo(backup)) {
@@ -296,9 +360,76 @@ object ChineseIndex {
         }
         if (backup.exists()) backup.delete()
         runCatching {
-            File(context.filesDir, fileName(id, EMPTY_MARKER_SUFFIX)).delete()
+            File(files, fileName(id, EMPTY_MARKER_SUFFIX)).delete()
+            File(files, fileName(id, FAIL_MARKER_SUFFIX)).delete()
         }
-        return Stats(count, System.currentTimeMillis() - started)
+        return Stats(processed, System.currentTimeMillis() - started)
+    }
+
+    private fun createTables(db: SQLiteDatabase, unit: String) {
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS zh(
+                   id INTEGER PRIMARY KEY,
+                   headword TEXT NOT NULL,
+                   sense INTEGER NOT NULL,
+                   gloss TEXT NOT NULL,
+                   gloss_bi TEXT NOT NULL)"""
+        )
+        db.execSQL("CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT)")
+        db.execSQL("INSERT OR REPLACE INTO meta(key,value) VALUES('$META_SCHEMA','$SCHEMA_VERSION')")
+        db.execSQL("INSERT OR REPLACE INTO meta(key,value) VALUES('$META_UNIT','$unit')")
+        db.execSQL("INSERT OR REPLACE INTO meta(key,value) VALUES('$META_PHASE','$PHASE_SCAN')")
+        db.execSQL("INSERT OR REPLACE INTO meta(key,value) VALUES('$META_PROCESSED','0')")
+        db.execSQL("INSERT OR REPLACE INTO meta(key,value) VALUES('$META_ROWS','0')")
+        try {
+            // The bigram copy of the gloss is all the FTS5 side needs: the full
+            // span text used to be stored twice as well, which doubled the file
+            // on disk for results that LIKE already ranks better.
+            db.execSQL(
+                """CREATE VIRTUAL TABLE IF NOT EXISTS zh_fts USING fts5(
+                       gloss, gloss_bi,
+                       content='zh', content_rowid='id',
+                       tokenize='unicode61')"""
+            )
+        } catch (t: Throwable) {
+            Log.w(TAG, "FTS5 unavailable, falling back to LIKE lookups", t)
+        }
+    }
+
+    /** Write the resume point; must run inside the transaction it belongs to. */
+    private fun writeMeta(db: SQLiteDatabase, processed: Int, rows: Int) {
+        db.execSQL("INSERT OR REPLACE INTO meta(key,value) VALUES('$META_PROCESSED','$processed')")
+        db.execSQL("INSERT OR REPLACE INTO meta(key,value) VALUES('$META_ROWS','$rows')")
+    }
+
+    private fun hasFts(db: SQLiteDatabase): Boolean = try {
+        db.rawQuery("SELECT 1 FROM sqlite_master WHERE name='zh_fts'", null)
+            .use { it.moveToFirst() }
+    } catch (_: Throwable) {
+        false
+    }
+
+    /** Read the `meta` table of an index file without keeping a handle on it. */
+    private fun readMeta(file: File): Map<String, String> {
+        if (!file.isFile) return emptyMap()
+        return try {
+            val db = SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
+            try {
+                val out = HashMap<String, String>()
+                db.rawQuery("SELECT key, value FROM meta", null).use { c ->
+                    while (c.moveToNext()) {
+                        val key = c.getString(0) ?: continue
+                        out[key] = c.getString(1) ?: ""
+                    }
+                }
+                out
+            } finally {
+                db.close()
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Cannot read the index meta of ${file.name}", t)
+            emptyMap()
+        }
     }
 
     /**
@@ -365,25 +496,44 @@ object ChineseIndex {
         return s
     }
 
-    /** Stream every plain sense once, using the fastest path per backend. */
+    /**
+     * Stream every plain sense once, using the fastest path per backend.
+     *
+     * The first [skip] enumeration units are consumed without opening an
+     * article, which is what makes a resumed build cheap: already indexed
+     * headwords are counted, not parsed again. [block] receives the enumeration
+     * index of the sense, which the caller stores as its resume point.
+     */
     private fun forEachSense(
         source: DictionarySource,
-        block: (headword: String, plain: String) -> Unit
+        skip: Int = 0,
+        block: (at: Int, headword: String, sense: Int, plain: String) -> Unit
     ) {
+        var at = 0
         if (source is DictionaryDb) {
-            source.forEachSense(block)
+            source.forEachSense { headword, plain ->
+                val index = at++
+                if (index >= skip) block(index, headword, 0, plain)
+            }
             return
         }
         // MDX has no definition index; enumerate headwords and read articles.
         for (headword in source.allHeadwords()) {
+            val index = at++
+            if (index < skip) continue
             val entry = try {
                 source.lookupExact(headword)
             } catch (_: Throwable) {
                 null
             } ?: continue
-            for (sense in entry.senses) block(entry.headword, sense.plain)
+            var ordinal = 0
+            for (sense in entry.senses) block(index, entry.headword, ordinal++, sense.plain)
         }
     }
+
+    /** What one step of [forEachSense] counts, stored so a resume means the same thing. */
+    private fun enumUnit(source: DictionarySource): String =
+        if (source is DictionaryDb) "sense" else "headword"
 
     /**
      * Merge results from the indexes of all enabled dictionaries. Each index
@@ -450,13 +600,13 @@ object ChineseIndex {
                             INSTR('$GLOSS_SEPARATOR' || z.gloss ||
                                   '$GLOSS_SEPARATOR', ?) AS pos
                          FROM zh z
-                         WHERE z.gloss LIKE ? ESCAPE '\' OR z.plain LIKE ? ESCAPE '\'
+                         WHERE z.gloss LIKE ? ESCAPE '\'
                          ORDER BY tier, pos, LENGTH(z.headword), LENGTH(z.gloss)
                          LIMIT ?"""
         val exact = try {
             reader.db.rawQuery(
                 likeSql,
-                arrayOf(unit, contains, unitAt, contains, contains, limit.toString())
+                arrayOf(unit, contains, unitAt, contains, limit.toString())
             )
         } catch (_: Throwable) {
             null
@@ -505,12 +655,10 @@ object ChineseIndex {
         val bi = bigrams(query)
         if (single && bi.isNotEmpty()) {
             out.add("gloss_bi : $bi*")
-            out.add("plain_bi : $bi*")
         } else {
             prefixToken(query)?.let { out.add("gloss : $it") }
             if (bi.isNotEmpty()) {
                 out.add("gloss_bi : " + escapeFts(bi))
-                out.add("plain_bi : " + escapeFts(bi))
             }
         }
         return out
@@ -533,6 +681,18 @@ object ChineseIndex {
                     null
                 }
                 if (version != SCHEMA_VERSION) {
+                    db.close()
+                    return@synchronized null
+                }
+                // A `.build` file being filled right now has rows but is not
+                // the answer; only a finished index may be served.
+                val completed = try {
+                    db.rawQuery("SELECT value FROM meta WHERE key='$META_COMPLETED'", null)
+                        .use { it.moveToFirst() && it.getString(0) == "1" }
+                } catch (_: Throwable) {
+                    false
+                }
+                if (!completed) {
                     db.close()
                     return@synchronized null
                 }
@@ -571,6 +731,8 @@ object ChineseIndex {
         close(id)
         File(context.filesDir, fileName(id)).delete()
         File(context.filesDir, fileName(id, ".build")).delete()
+        File(context.filesDir, fileName(id, FAIL_MARKER_SUFFIX)).delete()
+        File(context.filesDir, fileName(id, EMPTY_MARKER_SUFFIX)).delete()
     }
 
     /** Split CJK runs into overlapping space-separated bigrams. */

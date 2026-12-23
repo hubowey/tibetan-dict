@@ -272,10 +272,18 @@ object DictionaryManager {
                         val stats = ChineseIndex.rebuild(app, entry.id, source) { count ->
                             reportIndexProgress(count)
                         }
-                        Log.i(TAG, "Chinese index ready for ${entry.id}: ${stats.senses} senses")
+                        Log.i(
+                            TAG,
+                            "Chinese index ready for ${entry.id}: ${stats.senses} entries" +
+                                " in ${stats.elapsedMs} ms"
+                        )
                         builtAny = true
                     } catch (t: Throwable) {
                         Log.e(TAG, "Chinese index rebuild failed for ${entry.id}", t)
+                        // Without a marker the next Chinese query schedules the
+                        // same failing build again, so the screen never leaves
+                        // "building index".
+                        runCatching { ChineseIndex.markFailed(app, entry.id, t) }
                     }
                 }
             } catch (t: Throwable) {

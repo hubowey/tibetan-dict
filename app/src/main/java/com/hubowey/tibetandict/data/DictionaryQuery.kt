@@ -35,7 +35,9 @@ object DictionaryQuery {
         /** Kind name (WORD / PARTICLE / OOV) for each segment, same order. */
         val segmentKinds: List<String> = emptyList(),
         /** Human-readable reason why no result could be produced. */
-        val error: String? = null
+        val error: String? = null,
+        /** Non-blocking remark shown above results that are known to be partial. */
+        val notice: String? = null
     )
 
     /**
@@ -81,8 +83,15 @@ object DictionaryQuery {
             return@withContext Outcome(
                 Direction.CHINESE,
                 hits,
+                // Only an empty screen gets the full "building" message; a list
+                // that is merely partial gets a one-line notice above it.
                 error = if (hits.isEmpty() && building) {
                     context.getString(R.string.search_index_building)
+                } else {
+                    null
+                },
+                notice = if (hits.isNotEmpty() && building) {
+                    context.getString(R.string.search_index_partial)
                 } else {
                     null
                 }
@@ -203,17 +212,18 @@ object DictionaryQuery {
                 } catch (_: Throwable) {
                     emptyList()
                 }
-            } else if (runCatching { ChineseIndex.needsRebuild(context, dictionaryId) }
-                    .getOrDefault(false)
-            ) {
-                // No shadow index: the linear MDX scan below is unranked and
-                // returns whatever happens to sit near the start of the
-                // dictionary, which is exactly the "完全错误" result. Start the
-                // real index and report that a build is in progress instead.
-                DictionaryManager.requestIndexRebuild(context)
-                building = true
-                emptyList()
             } else {
+                // No finished shadow index for this dictionary. Returning
+                // nothing until the build ends is what left the screen on
+                // "building index" for minutes; the ranked scan below is a
+                // usable answer, marked as partial. The build keeps going in
+                // the background, resuming from its last committed sense.
+                if (runCatching { ChineseIndex.needsRebuild(context, dictionaryId) }
+                        .getOrDefault(false)
+                ) {
+                    DictionaryManager.requestIndexRebuild(context)
+                    building = true
+                }
                 try {
                     children[index].lookupChinese(text, limit)
                         .map { Hit(it.headword, it.senses, "reverse") }

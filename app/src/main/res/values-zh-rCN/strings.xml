@@ -128,5 +128,6 @@
     <string name="color_vajra">金刚蓝</string>
     <string name="color_marigold">金盏</string>
     <string name="color_slate">青石</string>
-    <string name="search_index_building">正在建立中文索引，稍后结果才完整</string>
+    <string name="search_index_building">正在建立中文索引，完成后会显示完整结果</string>
+    <string name="search_index_partial">中文索引还在建立中，以下结果可能不完整</string>
 </resources>

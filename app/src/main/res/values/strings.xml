@@ -128,5 +128,6 @@
     <string name="color_vajra">Vajra blue</string>
     <string name="color_marigold">Marigold</string>
     <string name="color_slate">Slate</string>
-    <string name="search_index_building">Building the Chinese lookup index; results will be complete in a moment</string>
+    <string name="search_index_building">Building the Chinese lookup index; results will appear when it finishes</string>
+    <string name="search_index_partial">The Chinese index is still being built; these results may be incomplete</string>
 </resources>
