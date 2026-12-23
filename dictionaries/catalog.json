@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "base_url": "https://raw.githubusercontent.com/hubowey/tibetan-dict/master/dictionaries/",
   "dictionaries": [
     {
@@ -91,6 +91,16 @@
       "size": 334111,
       "sha256": "94bd60de663b47fdae58372a53c566b3131b8359876a694110df4bf114394c76",
       "entries": 11439
+    },
+    {
+      "id": "han-tibetan-dictionary",
+      "name": "汉藏对照词典（第二版）",
+      "name_en": "Han-Tibetan Dictionary (2nd Edition)",
+      "file": "han-tibetan-dictionary.mdx",
+      "format": "mdx",
+      "size": 2473251,
+      "sha256": "732396c99846679ee1c7230f8cb680883971ae8fa6d20b56f016c73ccfdcff45",
+      "entries": 84759
     }
   ]
 }
