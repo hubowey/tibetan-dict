@@ -5,12 +5,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -18,76 +18,77 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hubowey.tibetandict.R
 import com.hubowey.tibetandict.ui.theme.expressiveFade
 import com.hubowey.tibetandict.ui.theme.expressiveMorphShape
 
-/**
- * Compact settings card for enabling live cursor lookup.
- */
+/** Segment for enabling live cursor lookup inside the settings grouped card. */
 @Composable
-fun TapServiceCard(enabled: Boolean, onOpenSettings: () -> Unit) {
+fun TapServiceSection(enabled: Boolean, onOpenSettings: () -> Unit) {
     val motion = MaterialTheme.motionScheme
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = expressiveMorphShape(enabled, "tap-card-shape"),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-            contentColor = MaterialTheme.colorScheme.onTertiaryContainer
-        )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        stringResource(R.string.tap_settings_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onTertiaryContainer
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    AnimatedContent(
-                        targetState = enabled,
-                        transitionSpec = { expressiveFade(motion) },
-                        label = "tap-service-state"
-                    ) { on ->
-                        Text(
-                            if (on) {
-                                stringResource(R.string.tap_settings_on)
-                            } else {
-                                stringResource(R.string.tap_settings_off)
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer
-                        )
-                    }
-                }
-                AnimatedContent(
-                    targetState = enabled,
-                    transitionSpec = { expressiveFade(motion) },
-                    label = "tap-service-action"
-                ) { on ->
+        SegmentIcon(
+            icon = Icons.Filled.TouchApp,
+            shape = expressiveMorphShape(enabled, "tap-icon-shape"),
+            tint = MaterialTheme.colorScheme.onTertiaryContainer,
+            container = MaterialTheme.colorScheme.tertiaryContainer
+        )
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                stringResource(R.string.tap_settings_title),
+                style = MaterialTheme.typography.bodyLarge
+            )
+            AnimatedContent(
+                targetState = enabled,
+                transitionSpec = { expressiveFade(motion) },
+                label = "tap-service-state"
+            ) { on ->
+                Text(
                     if (on) {
-                        AssistChip(
-                            onClick = onOpenSettings,
-                            label = { Text(stringResource(R.string.tap_settings_opened)) }
-                        )
+                        stringResource(R.string.tap_settings_on)
                     } else {
-                        FilledTonalButton(
-                            onClick = onOpenSettings,
-                            shapes = ButtonDefaults.shapes()
-                        ) {
-                            Text(stringResource(R.string.tap_settings_action))
-                        }
-                    }
+                        stringResource(R.string.tap_settings_off)
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        AnimatedContent(
+            targetState = enabled,
+            transitionSpec = { expressiveFade(motion) },
+            label = "tap-service-action"
+        ) { on ->
+            if (on) {
+                AssistChip(
+                    onClick = onOpenSettings,
+                    label = { Text(stringResource(R.string.tap_settings_opened)) }
+                )
+            } else {
+                FilledTonalButton(
+                    onClick = onOpenSettings,
+                    shapes = ButtonDefaults.shapes()
+                ) {
+                    Text(stringResource(R.string.tap_settings_action))
                 }
             }
-            Spacer(Modifier.height(8.dp))
-            Text(
-                stringResource(R.string.tap_settings_hint),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onTertiaryContainer
-            )
         }
     }
+    Text(
+        stringResource(R.string.tap_settings_hint),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 62.dp, end = 16.dp, bottom = 12.dp)
+    )
 }

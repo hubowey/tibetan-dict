@@ -38,10 +38,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Book
@@ -49,6 +52,7 @@ import androidx.compose.material.icons.filled.ImportContacts
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -95,9 +99,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -561,60 +567,72 @@ class MainActivity : ComponentActivity() {
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        StatusCard(status = status, importing = importing, indexProgress = indexProgress)
-                        TapServiceCard(
-                            enabled = tapConnected,
-                            onOpenSettings = {
-                                // Guarded: some OEM builds ship without the
-                                // accessibility settings activity, and an
-                                // unguarded startActivity there took the app
-                                // down from the settings tab.
-                                try {
-                                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                                } catch (_: Throwable) {
-                                    // The card keeps showing its own state.
-                                }
-                            }
-                        )
-                        SegmentationPanel(
-                            params = params,
-                            cursorMode = cursorMode,
-                            popupSeconds = popupSeconds,
-                            onParams = { next ->
-                                params = next
-                                SegmentationSettings.save(context, next)
-                            },
-                            onCursorMode = { on ->
-                                cursorMode = on
-                                SegmentationSettings.setCursorMode(context, on)
-                            },
-                            onPopupSeconds = { seconds ->
-                                popupSeconds = seconds
-                                SegmentationSettings.setPopupSeconds(context, seconds)
-                            }
-                        )
-                        DictionaryLibraryCard(
-                            library = library,
-                            onToggle = { id, on ->
-                                if (!on && library.count { it.enabled } == 1) {
-                                    scope.launch {
-                                        snackbarHostState.showSnackbar(
-                                            context.getString(R.string.library_all_off)
-                                        )
+                        SegmentedCard {
+                            SegmentHeader(stringResource(R.string.settings_group_dictionary))
+                            StatusSection(
+                                status = status,
+                                importing = importing,
+                                indexProgress = indexProgress
+                            )
+                            SegmentDivider()
+                            DictionaryLibrarySection(
+                                library = library,
+                                onToggle = { id, on ->
+                                    if (!on && library.count { it.enabled } == 1) {
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar(
+                                                context.getString(R.string.library_all_off)
+                                            )
+                                        }
+                                    } else {
+                                        library = DictionaryManager.setEnabled(context, id, on)
+                                        dictVersion++
                                     }
-                                } else {
-                                    library = DictionaryManager.setEnabled(context, id, on)
+                                },
+                                onRemove = { id ->
+                                    library = DictionaryManager.remove(context, id)
+                                    status = readStatus()
                                     dictVersion++
+                                },
+                                onDownloadMore = { showDownload = true },
+                                catalog = catalog
+                            )
+                        }
+                        SegmentedCard {
+                            SegmentHeader(stringResource(R.string.settings_group_lookup))
+                            TapServiceSection(
+                                enabled = tapConnected,
+                                onOpenSettings = {
+                                    // Guarded: some OEM builds ship without the
+                                    // accessibility settings activity, and an
+                                    // unguarded startActivity there took the app
+                                    // down from the settings tab.
+                                    try {
+                                        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                                    } catch (_: Throwable) {
+                                        // The row keeps showing its own state.
+                                    }
                                 }
-                            },
-                            onRemove = { id ->
-                                library = DictionaryManager.remove(context, id)
-                                status = readStatus()
-                                dictVersion++
-                            },
-                            onDownloadMore = { showDownload = true },
-                            catalog = catalog
-                        )
+                            )
+                            SegmentDivider()
+                            SegmentationSection(
+                                params = params,
+                                cursorMode = cursorMode,
+                                popupSeconds = popupSeconds,
+                                onParams = { next ->
+                                    params = next
+                                    SegmentationSettings.save(context, next)
+                                },
+                                onCursorMode = { on ->
+                                    cursorMode = on
+                                    SegmentationSettings.setCursorMode(context, on)
+                                },
+                                onPopupSeconds = { seconds ->
+                                    popupSeconds = seconds
+                                    SegmentationSettings.setPopupSeconds(context, seconds)
+                                }
+                            )
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -754,7 +772,7 @@ class MainActivity : ComponentActivity() {
      * them here changes every way of consulting the dictionary.
      */
     @Composable
-    private fun SegmentationPanel(
+    private fun SegmentationSection(
         params: TibetanSegmenter.Params,
         cursorMode: Boolean,
         popupSeconds: Int,
@@ -766,15 +784,25 @@ class MainActivity : ComponentActivity() {
             (SegmentationSettings.MIN_POPUP_SECONDS..SegmentationSettings.MAX_POPUP_SECONDS)
                 .toList() + SegmentationSettings.POPUP_STICKY
         }
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-            )
-        ) {
-            Column(Modifier.padding(14.dp)) {
+        Column(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SegmentIcon(
+                    icon = Icons.Filled.Tune,
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    container = MaterialTheme.colorScheme.secondaryContainer
+                )
+                Spacer(Modifier.width(14.dp))
+                Text(
+                    stringResource(R.string.settings_title),
+                    style = MaterialTheme.typography.bodyLarge
+                )
+            }
+            Column(Modifier.padding(start = 62.dp, end = 16.dp)) {
                 Text(
                     stringResource(R.string.settings_max_syllables, params.maxSyllables),
                     style = MaterialTheme.typography.bodyMedium
@@ -896,14 +924,11 @@ class MainActivity : ComponentActivity() {
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     if (outcome.segments.isNotEmpty()) {
-                        item { SectionLabel(stringResource(R.string.search_tokenized, outcome.segments.size)) }
-                        items(outcome.segments.size) { index ->
-                            val (token, hit) = outcome.segments[index]
-                            SegmentCard(
-                                token,
-                                hit,
-                                segmentKinds.getOrElse(index) { "WORD" },
-                                Modifier.animateItem(
+                        item {
+                            SegmentedTokenCard(
+                                segments = outcome.segments,
+                                segmentKinds = segmentKinds,
+                                modifier = Modifier.animateItem(
                                     MaterialTheme.motionScheme.defaultEffectsSpec(),
                                     spring(
                                         dampingRatio = Spring.DampingRatioMediumBouncy,
@@ -1188,109 +1213,174 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    /**
+     * One grouped card for a segmented sentence: a colour-coded ribbon of the
+     * original sentence on top, followed by inset-divided rows explaining each
+     * part. Replaces the stack of loose per-token cards.
+     */
     @Composable
-    private fun SegmentCard(
-        token: String,
-        hit: DictionaryQuery.Hit?,
-        kind: String,
+    private fun SegmentedTokenCard(
+        segments: List<Pair<String, DictionaryQuery.Hit?>>,
+        segmentKinds: List<String>,
         modifier: Modifier = Modifier
     ) {
-        val isParticle = kind == "PARTICLE"
-        Card(
-            modifier = modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.medium,
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                contentColor = MaterialTheme.colorScheme.onSurface
-            )
-        ) {
-            Column(Modifier.padding(14.dp)) {
-                Text(
-                    token.trim(),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = if (isParticle) {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    } else {
-                        MaterialTheme.colorScheme.primary
+        val wordBg = MaterialTheme.colorScheme.tertiaryContainer
+        val wordFg = MaterialTheme.colorScheme.onTertiaryContainer
+        val particleBg = MaterialTheme.colorScheme.surfaceContainerHigh
+        val particleFg = MaterialTheme.colorScheme.onSurfaceVariant
+        val oovBg = MaterialTheme.colorScheme.surfaceContainerHighest
+        val oovFg = MaterialTheme.colorScheme.onSurfaceVariant
+        val ribbon = remember(segments, segmentKinds, wordBg, wordFg, particleBg, particleFg, oovBg, oovFg) {
+            buildAnnotatedString {
+                segments.forEachIndexed { index, (token, hit) ->
+                    val isParticle = segmentKinds.getOrElse(index) { "WORD" } == "PARTICLE"
+                    val bg = when {
+                        isParticle -> particleBg
+                        hit == null -> oovBg
+                        else -> wordBg
                     }
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    when {
-                        isParticle -> stringResource(R.string.segment_particle)
-                        else -> hit?.senses?.firstOrNull()?.plain?.take(160)
-                            ?: stringResource(R.string.segment_oov)
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                    val fg = when {
+                        isParticle -> particleFg
+                        hit == null -> oovFg
+                        else -> wordFg
+                    }
+                    withStyle(SpanStyle(background = bg, color = fg, fontWeight = FontWeight.Bold)) {
+                        append(token.trim())
+                    }
+                }
             }
+        }
+        SegmentedCard(modifier) {
+            SegmentHeader(stringResource(R.string.search_tokenized, segments.size))
+            Text(
+                ribbon,
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
+            )
+            SegmentDivider()
+            segments.forEachIndexed { index, (token, hit) ->
+                if (index > 0) SegmentDivider()
+                val isParticle = segmentKinds.getOrElse(index) { "WORD" } == "PARTICLE"
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        modifier = Modifier.size(32.dp),
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                "${index + 1}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            token.trim(),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = if (isParticle) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            }
+                        )
+                        Text(
+                            when {
+                                isParticle -> stringResource(R.string.segment_particle)
+                                else -> hit?.senses?.firstOrNull()?.plain?.take(160)
+                                    ?: stringResource(R.string.segment_oov)
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(4.dp))
         }
     }
 
     @Composable
-    private fun StatusCard(status: String, importing: Boolean, indexProgress: Int) {
+    private fun StatusSection(status: String, importing: Boolean, indexProgress: Int) {
         val motion = MaterialTheme.motionScheme
         val busy = importing || indexProgress > 0
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = expressiveMorphShape(busy, "status-shape"),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-            ),
-            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp)
         ) {
-            Column(Modifier.padding(16.dp)) {
-                Text(
-                    text = stringResource(R.string.status_heading),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                )
-                Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 AnimatedContent(
-                    targetState = when {
-                        indexProgress > 0 -> stringResource(R.string.indexing, indexProgress)
-                        importing -> stringResource(R.string.importing)
-                        else -> status
-                    },
+                    targetState = busy,
                     transitionSpec = { expressiveFade(motion) },
-                    label = "status-text"
-                ) { text ->
+                    label = "status-icon"
+                ) { active ->
+                    SegmentIcon(
+                        icon = if (active) Icons.Filled.Sync else Icons.Filled.CheckCircle,
+                        shape = expressiveMorphShape(active, "status-icon-shape"),
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        container = MaterialTheme.colorScheme.primaryContainer
+                    )
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
                     Text(
-                        text = text,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                        text = stringResource(R.string.status_heading),
+                        style = MaterialTheme.typography.bodyLarge
                     )
+                    AnimatedContent(
+                        targetState = when {
+                            indexProgress > 0 -> stringResource(R.string.indexing, indexProgress)
+                            importing -> stringResource(R.string.importing)
+                            else -> status
+                        },
+                        transitionSpec = { expressiveFade(motion) },
+                        label = "status-text"
+                    ) { text ->
+                        Text(
+                            text = text,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
-                AnimatedVisibility(
-                    visible = busy,
-                    enter = expandVertically(
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioMediumBouncy,
-                            stiffness = Spring.StiffnessMedium,
-                            visibilityThreshold = IntSize.VisibilityThreshold
-                        )
-                    ) + fadeIn(animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec()),
-                    exit = shrinkVertically(
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioNoBouncy,
-                            stiffness = Spring.StiffnessMedium,
-                            visibilityThreshold = IntSize.VisibilityThreshold
-                        )
-                    ) + fadeOut(animationSpec = MaterialTheme.motionScheme.fastEffectsSpec())
-                ) {
-                    // Stable progress bar. The Expressive wavy variant keeps a
-                    // constantly changing amplitude/wavelength alive inside a
-                    // container whose height animates in from zero, which is
-                    // where the settings tab used to die while the Chinese
-                    // reverse index was being built.
-                    LinearProgressIndicator(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 12.dp)
+            }
+            AnimatedVisibility(
+                visible = busy,
+                enter = expandVertically(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMedium,
+                        visibilityThreshold = IntSize.VisibilityThreshold
                     )
-                }
+                ) + fadeIn(animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec()),
+                exit = shrinkVertically(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMedium,
+                        visibilityThreshold = IntSize.VisibilityThreshold
+                    )
+                ) + fadeOut(animationSpec = MaterialTheme.motionScheme.fastEffectsSpec())
+            ) {
+                // Stable progress bar. The Expressive wavy variant keeps a
+                // constantly changing amplitude/wavelength alive inside a
+                // container whose height animates in from zero, which is
+                // where the settings tab used to die while the Chinese
+                // reverse index was being built.
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 10.dp)
+                )
             }
         }
     }

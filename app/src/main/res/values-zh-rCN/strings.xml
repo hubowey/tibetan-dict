@@ -62,6 +62,8 @@
     <string name="search_query_failed">查询出错，请重试或导出日志查看原因</string>
     <string name="settings_title">分词设置</string>
     <string name="settings_hide">收起设置</string>
+    <string name="settings_group_dictionary">词典与检索</string>
+    <string name="settings_group_lookup">取词与分词</string>
     <string name="settings_max_syllables">最大词长：%1$d 个音节</string>
     <string name="settings_cursor_mode">光标实时取词</string>
     <string name="settings_cursor_hint">在其他应用中将光标停在藏文词组上时自动显示释义</string>

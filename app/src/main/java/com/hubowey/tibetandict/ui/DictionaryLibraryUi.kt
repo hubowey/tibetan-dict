@@ -10,9 +10,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -54,12 +56,13 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 /**
- * Card that lists every installed dictionary with its enable switch. Several
- * dictionaries can be on at once; the query layer receives them as one
- * CompositeDictionarySource, so no rebuild is needed when a switch changes.
+ * Section that lists every installed dictionary with its enable switch inside
+ * the settings grouped card. Several dictionaries can be on at once; the query
+ * layer receives them as one CompositeDictionarySource, so no rebuild is needed
+ * when a switch changes.
  */
 @Composable
-fun DictionaryLibraryCard(
+fun DictionaryLibrarySection(
     library: List<DictionaryManager.InstalledDict>,
     onToggle: (String, Boolean) -> Unit,
     onRemove: (String) -> Unit,
@@ -68,75 +71,84 @@ fun DictionaryLibraryCard(
 ) {
     val enabled = library.count { it.enabled }
     val localeTag = AppLocale.resolved(LocalContext.current)
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = expressiveMorphShape(enabled > 0),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-        )
-    ) {
-        Column(Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    stringResource(R.string.library_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.weight(1f)
-                )
-                AssistChip(
-                    onClick = {},
-                    label = { Text(stringResource(R.string.library_enabled_count, enabled)) }
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-            if (library.isEmpty()) {
-                Text(
-                    stringResource(R.string.library_empty),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer
-                )
-            } else {
-                library.forEach { item ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            // Prefer the catalog's localized title so switching
-                            // the app language also updates already-installed rows.
-                            val label = catalog?.items
-                                ?.firstOrNull { it.id == item.id }
-                                ?.displayName(localeTag) ?: item.label
-                            Text(label, style = MaterialTheme.typography.bodyLarge)
-                            Text(
-                                if (item.id == DictionaryManager.LOCAL_ID) {
-                                    stringResource(R.string.library_local)
-                                } else {
-                                    "%.1f MB".format(java.io.File(item.path).length() / 1048576.0)
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer
-                            )
-                        }
-                        Switch(
-                            checked = item.enabled,
-                            onCheckedChange = { onToggle(item.id, it) }
+    Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SegmentIcon(
+                icon = Icons.Filled.Book,
+                shape = expressiveMorphShape(enabled > 0),
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                container = MaterialTheme.colorScheme.secondaryContainer
+            )
+            Spacer(Modifier.width(14.dp))
+            Text(
+                stringResource(R.string.library_title),
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.weight(1f)
+            )
+            AssistChip(
+                onClick = {},
+                label = { Text(stringResource(R.string.library_enabled_count, enabled)) }
+            )
+        }
+        if (library.isEmpty()) {
+            Text(
+                stringResource(R.string.library_empty),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 62.dp, end = 16.dp, bottom = 8.dp)
+            )
+        } else {
+            library.forEach { item ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 62.dp, end = 16.dp)
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        // Prefer the catalog's localized title so switching
+                        // the app language also updates already-installed rows.
+                        val label = catalog?.items
+                            ?.firstOrNull { it.id == item.id }
+                            ?.displayName(localeTag) ?: item.label
+                        Text(label, style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            if (item.id == DictionaryManager.LOCAL_ID) {
+                                stringResource(R.string.library_local)
+                            } else {
+                                "%.1f MB".format(java.io.File(item.path).length() / 1048576.0)
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        if (item.id != DictionaryManager.LOCAL_ID) {
-                            IconButton(onClick = { onRemove(item.id) }) {
-                                Icon(
-                                    Icons.Filled.Close,
-                                    contentDescription = stringResource(R.string.library_remove),
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
+                    }
+                    Switch(
+                        checked = item.enabled,
+                        onCheckedChange = { onToggle(item.id, it) }
+                    )
+                    if (item.id != DictionaryManager.LOCAL_ID) {
+                        IconButton(onClick = { onRemove(item.id) }) {
+                            Icon(
+                                Icons.Filled.Close,
+                                contentDescription = stringResource(R.string.library_remove),
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
                     }
                 }
             }
-            TextButton(onClick = onDownloadMore) {
-                Text(stringResource(R.string.library_download_more))
-            }
+        }
+        TextButton(
+            onClick = onDownloadMore,
+            modifier = Modifier.padding(start = 50.dp)
+        ) {
+            Text(stringResource(R.string.library_download_more))
         }
     }
 }
