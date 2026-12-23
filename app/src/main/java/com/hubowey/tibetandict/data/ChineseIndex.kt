@@ -46,7 +46,7 @@ object ChineseIndex {
 
     private const val TAG = "ChineseIndex"
     private const val BATCH = 5000
-    private const val SCHEMA_VERSION = "2"
+    private const val SCHEMA_VERSION = "3"
 
     /** Separator that keeps the individual gloss units of one sense apart. */
     private const val GLOSS_SEPARATOR = "|"
@@ -56,6 +56,12 @@ object ChineseIndex {
 
     /** Most gloss units taken from one sense. */
     private const val MAX_GLOSS_UNITS = 10
+
+    /** Marker written for a dictionary that has no Chinese gloss at all. */
+    private const val EMPTY_MARKER_SUFFIX = ".none"
+
+    /** How long such a dictionary is left alone before a rebuild is retried. */
+    private const val EMPTY_RETRY_MS = 7L * 24 * 60 * 60 * 1000
 
     data class Stats(val senses: Int, val elapsedMs: Long)
 
@@ -152,6 +158,22 @@ object ChineseIndex {
         exists(context, id) && reader(path(context, id), id) != null
 
     /**
+     * True when a build is worth attempting.
+     *
+     * A dictionary that contains no Chinese gloss leaves a marker, so it is not
+     * walked from scratch on every launch. That walk used to run in front of the
+     * dictionaries that do have Chinese glosses and starve their rebuild, and
+     * until a rebuild finished every Chinese query fell back to the unranked
+     * MDX scan.
+     */
+    fun needsRebuild(context: Context, id: String): Boolean {
+        if (hasUsableIndex(context, id)) return false
+        val marker = File(context.filesDir, fileName(id, EMPTY_MARKER_SUFFIX))
+        if (!marker.isFile) return true
+        return System.currentTimeMillis() - marker.lastModified() > EMPTY_RETRY_MS
+    }
+
+    /**
      * Rebuild the index into a temporary file and atomically replace the old
      * one. [onProgress] reports the number of indexed senses on the caller's
      * thread (already a background thread); the caller decides how to display it.
@@ -232,7 +254,15 @@ object ChineseIndex {
             } finally {
                 if (db.inTransaction()) db.endTransaction()
             }
-            if (rows == 0) throw IOException("No Chinese senses to index")
+            if (rows == 0) {
+                // English-only dictionaries have nothing to reverse-index; the
+                // marker stops every launch from re-walking 100k headwords.
+                runCatching {
+                    File(context.filesDir, fileName(id, EMPTY_MARKER_SUFFIX))
+                        .writeText("no-chinese")
+                }
+                throw IOException("No Chinese senses to index")
+            }
 
             // External-content tables are populated from zh in one pass.
             if (ftsReady) {
@@ -265,6 +295,9 @@ object ChineseIndex {
             throw IOException("Cannot store the Chinese index")
         }
         if (backup.exists()) backup.delete()
+        runCatching {
+            File(context.filesDir, fileName(id, EMPTY_MARKER_SUFFIX)).delete()
+        }
         return Stats(count, System.currentTimeMillis() - started)
     }
 
@@ -394,9 +427,6 @@ object ChineseIndex {
     private fun lookupOne(reader: Reader, query: String, limit: Int): Map<String, String> {
         val out = linkedMapOf<String, String>()
         val single = query.length == 1 && isHan(query[0])
-        // One CJK character is usually the second half of a token ("井水" ->
-        // 水), which FTS5 cannot express, so half the budget goes to LIKE.
-        val ftsBudget = if (single) limit / 2 else limit
         val unit = "%$GLOSS_SEPARATOR${escapeLike(query)}$GLOSS_SEPARATOR%"
         val contains = "%${escapeLike(query)}%"
         // Position of the matching unit inside gloss: the first unit is the
@@ -404,46 +434,13 @@ object ChineseIndex {
         // that only lists 月 as its fifth gloss.
         val unitAt = "$GLOSS_SEPARATOR$query$GLOSS_SEPARATOR"
 
-        if (reader.fts) {
-            val sql = """SELECT z.headword, z.gloss,
-                            CASE
-                                WHEN '$GLOSS_SEPARATOR' || z.gloss ||
-                                     '$GLOSS_SEPARATOR' LIKE ? ESCAPE '\' THEN 0
-                                WHEN z.gloss LIKE ? ESCAPE '\' THEN 1
-                                WHEN z.plain LIKE ? ESCAPE '\' THEN 2
-                                ELSE 3
-                            END AS tier,
-                            INSTR('$GLOSS_SEPARATOR' || z.gloss ||
-                                  '$GLOSS_SEPARATOR', ?) AS pos
-                         FROM zh_fts f JOIN zh z ON z.id=f.rowid
-                         WHERE zh_fts MATCH ?
-                         ORDER BY tier, pos, LENGTH(z.headword), LENGTH(z.gloss)
-                         LIMIT ?"""
-            for (expr in expressionsFor(query, single)) {
-                if (out.size >= ftsBudget) break
-                val c = try {
-                    reader.db.rawQuery(
-                        sql,
-                        arrayOf(unit, contains, contains, unitAt, expr, (limit * 6).toString())
-                    )
-                } catch (t: Throwable) {
-                    Log.w(TAG, "FTS5 expression failed: $expr", t)
-                    continue
-                }
-                c.use {
-                    while (it.moveToNext() && out.size < ftsBudget) {
-                        val hw = it.getString(0) ?: continue
-                        if (!out.containsKey(hw)) out[hw] = snippet(it.getString(1) ?: "", query)
-                    }
-                }
-            }
-        }
-
-        // LIKE is both the no-FTS5 path and a final safety net that catches
-        // characters FTS5 token boundaries cannot express.
-        if (out.size < limit) {
-            val remaining = limit - out.size
-            val sql = """SELECT z.headword, z.gloss,
+        // Exact substring ranking runs FIRST. It used to run last, so a weak FTS
+        // tier could claim a headword and then block the far better exact match
+        // from ever replacing it: results depended on which phrases FTS5 happened
+        // to tokenise, which is what made the reverse lookup look completely
+        // wrong. LIKE reads only the shadow index and never parses an MDX
+        // article, so the full scan is cheap.
+        val likeSql = """SELECT z.headword, z.gloss,
                             CASE
                                 WHEN '$GLOSS_SEPARATOR' || z.gloss ||
                                      '$GLOSS_SEPARATOR' LIKE ? ESCAPE '\' THEN 0
@@ -456,18 +453,42 @@ object ChineseIndex {
                          WHERE z.gloss LIKE ? ESCAPE '\' OR z.plain LIKE ? ESCAPE '\'
                          ORDER BY tier, pos, LENGTH(z.headword), LENGTH(z.gloss)
                          LIMIT ?"""
-            val c = try {
-                reader.db.rawQuery(
-                    sql,
-                    arrayOf(unit, contains, unitAt, contains, contains, remaining.toString())
-                )
-            } catch (_: Throwable) {
-                null
+        val exact = try {
+            reader.db.rawQuery(
+                likeSql,
+                arrayOf(unit, contains, unitAt, contains, contains, limit.toString())
+            )
+        } catch (_: Throwable) {
+            null
+        }
+        exact?.use {
+            while (it.moveToNext()) {
+                val hw = it.getString(0) ?: continue
+                if (!out.containsKey(hw)) out[hw] = snippet(it.getString(1) ?: "", query)
             }
-            c?.use {
-                while (it.moveToNext()) {
-                    val hw = it.getString(0) ?: continue
-                    if (!out.containsKey(hw)) out[hw] = snippet(it.getString(1) ?: "", query)
+        }
+
+        // FTS5 is only an accelerator now: it tops up the remaining budget and
+        // can never displace an exact match.
+        if (reader.fts && out.size < limit) {
+            val sql = """SELECT z.headword, z.gloss
+                         FROM zh_fts f JOIN zh z ON z.id=f.rowid
+                         WHERE zh_fts MATCH ?
+                         ORDER BY LENGTH(z.headword), LENGTH(z.gloss)
+                         LIMIT ?"""
+            for (expr in expressionsFor(query, single)) {
+                if (out.size >= limit) break
+                val c = try {
+                    reader.db.rawQuery(sql, arrayOf(expr, (limit * 4).toString()))
+                } catch (t: Throwable) {
+                    Log.w(TAG, "FTS5 expression failed: $expr", t)
+                    continue
+                }
+                c.use {
+                    while (it.moveToNext() && out.size < limit) {
+                        val hw = it.getString(0) ?: continue
+                        if (!out.containsKey(hw)) out[hw] = snippet(it.getString(1) ?: "", query)
+                    }
                 }
             }
         }

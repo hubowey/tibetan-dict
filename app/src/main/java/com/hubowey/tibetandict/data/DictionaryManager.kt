@@ -255,10 +255,19 @@ object DictionaryManager {
             var builtAny = false
             try {
                 val pending = installed(app).filter {
-                    it.enabled && !ChineseIndex.hasUsableIndex(app, it.id)
+                    it.enabled && ChineseIndex.needsRebuild(app, it.id)
                 }
                 for (entry in pending) {
-                    val source = synchronized(lock) { backendCache[entry.path] } ?: continue
+                    // The backend is only cached after ensureLoaded(); a
+                    // dictionary enabled while the app was already running used
+                    // to be skipped here, so its index was never built and every
+                    // Chinese query fell back to the unranked MDX scan.
+                    val source = synchronized(lock) { backendCache[entry.path] } ?: try {
+                        loadBackend(app, entry)
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "Cannot open ${entry.path} for indexing", t)
+                        null
+                    } ?: continue
                     try {
                         val stats = ChineseIndex.rebuild(app, entry.id, source) { count ->
                             reportIndexProgress(count)
@@ -285,6 +294,17 @@ object DictionaryManager {
                 if (builtAny) runCatching { maybeRebuildIndexes(app) }
             }
         }
+    }
+
+    /**
+     * Ask for the shadow indexes from a query path. Idempotent: the worker is
+     * guarded by [indexScheduled], so a burst of Chinese queries schedules one
+     * build. Without this the first Chinese query on a fresh install answered
+     * from the unranked linear MDX scan, which reads as "完全错误".
+     */
+    fun requestIndexRebuild(context: Context) {
+        runCatching { maybeRebuildIndexes(context.applicationContext) }
+            .onFailure { Log.w(TAG, "Cannot schedule Chinese index", it) }
     }
 
     /**

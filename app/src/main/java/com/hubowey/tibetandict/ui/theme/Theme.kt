@@ -141,10 +141,15 @@ fun expressiveMorphShape(active: Boolean, label: String = "shape-morph"): Shape 
 fun TibetanDictTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     dynamicColor: Boolean = true,
+    /**
+     * Colour scheme picked by the user in Settings. It wins over [dynamicColor]
+     * so a custom palette is not silently replaced by the wallpaper one.
+     */
+    schemeOverride: ColorScheme? = null,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
-    val colorScheme: ColorScheme = when {
+    val colorScheme: ColorScheme = schemeOverride ?: when {
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         darkTheme -> DarkColors

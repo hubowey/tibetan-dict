@@ -77,9 +77,15 @@ object DictionaryQuery {
         // Direction is inferred from the script: Chinese input reverses the
         // lookup, Tibetan input goes through the tiered tolerant matcher.
         if (isChineseInput(text)) {
+            val (hits, building) = reverseHits(context, text, source, 40)
             return@withContext Outcome(
                 Direction.CHINESE,
-                reverseHits(context, text, source, 40)
+                hits,
+                error = if (hits.isEmpty() && building) {
+                    context.getString(R.string.search_index_building)
+                } else {
+                    null
+                }
             )
         }
 
@@ -147,12 +153,17 @@ object DictionaryQuery {
         return hits.values.toList()
     }
 
+    /**
+     * @return the hits plus whether a shadow index was missing and is now being
+     * built; the caller turns that into a "still indexing" message instead of
+     * showing the unranked fallback results as if they were answers.
+     */
     private fun reverseHits(
         context: Context,
         text: String,
         source: DictionarySource,
         limit: Int
-    ): List<Hit> {
+    ): Pair<List<Hit>, Boolean> {
         val composite = source as? CompositeDictionarySource
         val children = composite?.children()
         // Pair every child with the id it was built from. Reading the enabled
@@ -162,12 +173,13 @@ object DictionaryQuery {
         val ids = composite?.ids()
         if (children == null || ids == null || ids.size != children.size) {
             return try {
-                source.lookupChinese(text, limit).map { Hit(it.headword, it.senses, "reverse") }
+                source.lookupChinese(text, limit).map { Hit(it.headword, it.senses, "reverse") } to false
             } catch (_: Throwable) {
-                emptyList()
+                emptyList<Hit>() to false
             }
         }
 
+        var building = false
         val perDictionary = ids.mapIndexed { index, dictionaryId ->
             // Touching ChineseIndex runs its class initialiser, and a failure
             // there used to escape as ExceptionInInitializerError straight to
@@ -191,6 +203,16 @@ object DictionaryQuery {
                 } catch (_: Throwable) {
                     emptyList()
                 }
+            } else if (runCatching { ChineseIndex.needsRebuild(context, dictionaryId) }
+                    .getOrDefault(false)
+            ) {
+                // No shadow index: the linear MDX scan below is unranked and
+                // returns whatever happens to sit near the start of the
+                // dictionary, which is exactly the "完全错误" result. Start the
+                // real index and report that a build is in progress instead.
+                DictionaryManager.requestIndexRebuild(context)
+                building = true
+                emptyList()
             } else {
                 try {
                     children[index].lookupChinese(text, limit)
@@ -200,7 +222,7 @@ object DictionaryQuery {
                 }
             }
         }
-        return mergeReverseHits(perDictionary, limit)
+        return mergeReverseHits(perDictionary, limit) to building
     }
 
     private fun isChineseInput(text: String): Boolean =

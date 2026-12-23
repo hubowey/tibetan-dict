@@ -166,30 +166,55 @@ class MdxDictionary(private val path: String) : DictionarySource {
         return out
     }
 
+    /** A scan hit together with the keys used to rank it. */
+    private class ScanHit(
+        val at: Int,
+        val headwordLength: Int,
+        val plainLength: Int,
+        val entry: DictionaryDb.Entry
+    )
+
     /**
      * MDX indexes headwords only, not definitions, so true full-text Chinese
      * reverse lookup is unavailable on this backend. We scan a bounded number
-     * of articles as an approximation; import the .db for full reverse lookup.
+     * of articles as an approximation; the shadow index in [ChineseIndex] is
+     * what actually answers Chinese queries once it is built.
+     *
+     * The hits are ranked before they are returned. Returning them in dictionary
+     * order was the visible bug: the same query answered with whatever headword
+     * happened to sit near the start of the file.
      */
     override fun lookupChinese(text: String, limit: Int): List<DictionaryDb.Entry> {
         if (text.isEmpty()) return emptyList()
-        val out = mutableListOf<DictionaryDb.Entry>()
+        val found = ArrayList<ScanHit>()
         val deadline = System.currentTimeMillis() + REVERSE_SCAN_BUDGET_MS
+        val wanted = limit * 8
         var scanned = 0
         for (hw in allHeadwordsCached()) {
-            if (scanned >= REVERSE_SCAN_LIMIT || out.size >= limit) break
+            if (scanned >= REVERSE_SCAN_LIMIT || found.size >= wanted) break
             if (System.currentTimeMillis() > deadline) break
             scanned++
             val articles = dict.readArticles(hw) ?: continue
             for (a in articles) {
                 val p = plain(a.value)
-                if (p.contains(text)) {
-                    out.add(DictionaryDb.Entry(a.key, listOf(DictionaryDb.Sense(a.value, p))))
+                val at = p.indexOf(text)
+                if (at >= 0) {
+                    found.add(
+                        ScanHit(
+                            at,
+                            hw.length,
+                            p.length,
+                            DictionaryDb.Entry(a.key, listOf(DictionaryDb.Sense(a.value, p)))
+                        )
+                    )
                     break
                 }
             }
         }
-        return out
+        return found
+            .sortedWith(compareBy({ it.at }, { it.plainLength }, { it.headwordLength }))
+            .take(limit)
+            .map { it.entry }
     }
 
     override fun allHeadwords(): List<String> = allHeadwordsCached()

@@ -7,8 +7,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AssistChip
@@ -32,8 +35,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.hubowey.tibetandict.R
@@ -159,7 +164,17 @@ fun DictionaryDownloadDialog(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
             )
         ) {
-            Column(Modifier.padding(20.dp)) {
+            // Nine dictionaries do not fit on one screen: the card is capped to
+            // a fraction of the screen and only the list scrolls, so the title
+            // and the "Later" button stay reachable instead of being pushed off
+            // the bottom edge.
+            val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.78f).dp
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = maxHeight)
+                    .padding(20.dp)
+            ) {
                 Text(
                     stringResource(R.string.library_dialog_title),
                     style = MaterialTheme.typography.headlineSmall
@@ -170,61 +185,72 @@ fun DictionaryDownloadDialog(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(12.dp))
 
-                catalog.items.forEach { item ->
-                    val installed = item.id in installedIds ||
-                        DictionaryDownloader.isInstalled(context, item)
-                    val busy = activeId == item.id
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                item.displayName(AppLocale.resolved(context)),
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Text(
-                                stringResource(
-                                    R.string.library_size,
-                                    item.size / 1048576.0, item.entries
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        if (installed) {
-                            AssistChip(
-                                onClick = {},
-                                label = { Text(stringResource(R.string.library_downloaded)) }
-                            )
-                        } else {
-                            Button(
-                                onClick = {
-                                    DictionaryDownloads.start(
-                                        context = context,
-                                        item = item,
-                                        baseUrl = catalog.baseUrl,
-                                        onInstalled = {
-                                            onInstalled()
-                                            onDismiss()
-                                        },
-                                        onFail = { msg -> onMessage(msg) }
-                                    )
-                                },
-                                enabled = activeId == null,
-                                shapes = ButtonDefaults.shapes()
-                            ) {
-                                Text(stringResource(R.string.library_download))
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(catalog.items, key = { it.id }) { item ->
+                        val installed = item.id in installedIds ||
+                            DictionaryDownloader.isInstalled(context, item)
+                        val busy = activeId == item.id
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    item.displayName(AppLocale.resolved(context)),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    // A long English name used to break mid-word
+                                    // ("Tibetan-Chine / se Great") and wrap the row
+                                    // past the card edge.
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    stringResource(
+                                        R.string.library_size,
+                                        item.size / 1048576.0, item.entries
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (installed) {
+                                AssistChip(
+                                    onClick = {},
+                                    label = { Text(stringResource(R.string.library_downloaded)) }
+                                )
+                            } else {
+                                Button(
+                                    onClick = {
+                                        DictionaryDownloads.start(
+                                            context = context,
+                                            item = item,
+                                            baseUrl = catalog.baseUrl,
+                                            onInstalled = {
+                                                onInstalled()
+                                                onDismiss()
+                                            },
+                                            onFail = { msg -> onMessage(msg) }
+                                        )
+                                    },
+                                    enabled = activeId == null,
+                                    shapes = ButtonDefaults.shapes()
+                                ) {
+                                    Text(stringResource(R.string.library_download))
+                                }
                             }
                         }
+                            if (busy && progress != null) {
+                                DownloadProgress(progress!!)
+                            }
                     }
-                    if (busy && progress != null) {
-                        DownloadProgress(progress!!)
-                    }
-                    Spacer(Modifier.height(10.dp))
                 }
 
                 if (activeId == null) {
