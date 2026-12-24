@@ -91,51 +91,179 @@ class TakeWordAccessibilityService : AccessibilityService() {
         AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED,
         AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED,
         AccessibilityEvent.TYPE_VIEW_FOCUSED,
-        AccessibilityEvent.TYPE_VIEW_CLICKED -> true
+        AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED,
+        AccessibilityEvent.TYPE_VIEW_CLICKED,
+        AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> true
         else -> false
     }
 
+    private data class TextSnapshot(val text: String, val caret: Int, val via: String)
+
+    // Full text cache per field, used to reconstruct the string from incremental
+    // TYPE_VIEW_TEXT_CHANGED events when node.text is null or truncated.
+    private val fieldTextCache = HashMap<String, String>()
+    private var lastDiagAt = 0L
+    private var lastWindowWalkAt = 0L
+
     @Suppress("DEPRECATION")
     private fun onCaretEvent(event: AccessibilityEvent) {
-        if (event.packageName?.toString() == packageName) return
-        var node: AccessibilityNodeInfo? = null
-        var text: String? = null
-        var caret = -1
+        val pkg = event.packageName?.toString()
+        if (pkg == packageName) return
+        val source = try { event.source } catch (_: Throwable) { null }
+        val cls = try { source?.className?.toString() } catch (_: Throwable) { null }
+        val viewId = try { source?.viewIdResourceName } catch (_: Throwable) { null }
         try {
-            node = event.source
-            if (node != null) {
-                text = node.text?.toString()
-                caret = node.textSelectionStart
-                if (caret < 0) caret = node.textSelectionEnd
-            }
-        } catch (_: Throwable) {
-        }
-        if (text == null) {
-            text = try {
-                event.text.joinToString("")
-            } catch (_: Throwable) {
-                null
+            val snapshot = resolveSnapshot(event, pkg, source, cls, viewId)
+            diagnose(event, pkg, cls, snapshot)
+            if (snapshot == null || snapshot.text.isBlank() || snapshot.caret < 0) return
+            pendingText = snapshot.text
+            pendingCaret = snapshot.caret.coerceAtMost(snapshot.text.length)
+            caretSeq++
+            handler.removeCallbacks(caretTask)
+            handler.postDelayed(caretTask, CARET_DEBOUNCE_MS)
+        } finally {
+            if (source != null && Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                try { source.recycle() } catch (_: Throwable) {}
             }
         }
-        if (caret < 0) {
-            caret = try {
-                event.fromIndex
-            } catch (_: Throwable) {
-                -1
+    }
+
+    /**
+     * Resolves the full text and caret offset from several sources in order of
+     * reliability. Standard TextView/EditText works on step 1; incremental
+     * reconstruction and the active-window walk cover editors that emit partial
+     * or unusual accessibility events.
+     */
+    @Suppress("DEPRECATION")
+    private fun resolveSnapshot(
+        event: AccessibilityEvent,
+        pkg: String?,
+        source: AccessibilityNodeInfo?,
+        cls: String?,
+        viewId: String?
+    ): TextSnapshot? {
+        val cacheKey = listOf(pkg, cls, viewId).joinToString("|")
+        if (fieldTextCache.size > 64 && !fieldTextCache.containsKey(cacheKey)) {
+            fieldTextCache.clear()
+        }
+
+        // 1. Direct node text + selection (standard EditText / TextView).
+        val nodeText = try { source?.text?.toString() } catch (_: Throwable) { null }
+        var nodeCaret = try {
+            source?.textSelectionStart?.takeIf { it >= 0 } ?: source?.textSelectionEnd ?: -1
+        } catch (_: Throwable) { -1 }
+        if (!nodeText.isNullOrBlank()) {
+            fieldTextCache[cacheKey] = nodeText
+            if (nodeCaret < 0 && event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED) {
+                nodeCaret = event.fromIndex + (try { event.text.joinToString("").length } catch (_: Throwable) { 0 })
+            }
+            if (nodeCaret >= 0) return TextSnapshot(nodeText, nodeCaret, "source")
+        }
+
+        // 2. Incremental text-change reconstruction from beforeText / cache.
+        if (event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED) {
+            val added = try { event.text.joinToString("") } catch (_: Throwable) { "" }
+            val from = try { event.fromIndex } catch (_: Throwable) { -1 }
+            val removed = try { event.removedCount } catch (_: Throwable) { 0 }
+            val base = try { event.beforeText?.toString() } catch (_: Throwable) { null }
+                ?: fieldTextCache[cacheKey]
+            if (base != null && from >= 0) {
+                val start = from.coerceIn(0, base.length)
+                val end = (from + removed).coerceIn(start, base.length)
+                val full = base.substring(0, start) + added + base.substring(end)
+                val caret = start + added.length
+                fieldTextCache[cacheKey] = full
+                return TextSnapshot(full, caret, "diff")
             }
         }
-        if (node != null && Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            try {
-                node.recycle()
-            } catch (_: Throwable) {
+
+        // 3. Some editors populate event.text / fromIndex without node.text.
+        val evText = try { event.text.joinToString("") } catch (_: Throwable) { null }
+        val evCaret = try { event.fromIndex.takeIf { it >= 0 } ?: event.toIndex } catch (_: Throwable) { -1 }
+        if (!evText.isNullOrBlank() && evCaret >= 0) {
+            if (event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED) {
+                fieldTextCache[cacheKey] = evText
+            }
+            return TextSnapshot(evText, evCaret, "event")
+        }
+
+        // 4. Walk the active window for a focused editable field exposing text.
+        val now = System.currentTimeMillis()
+        if (now - lastWindowWalkAt < 250L) return null
+        lastWindowWalkAt = now
+        val found = focusedEditableSnapshot() ?: return null
+        fieldTextCache[cacheKey] = found.text
+        return found.copy(via = "window")
+    }
+
+    @Suppress("DEPRECATION")
+    private fun focusedEditableSnapshot(): TextSnapshot? {
+        val root = try { rootInActiveWindow } catch (_: Throwable) { null } ?: return null
+        val queue = java.util.ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var visited = 0
+        var best: TextSnapshot? = null
+        var bestScore = 0
+        try {
+            while (queue.isNotEmpty() && visited < 600) {
+                val n = queue.removeFirst()
+                visited++
+                try {
+                    val t = n.text?.toString()
+                    val caret = n.textSelectionStart.takeIf { it >= 0 } ?: n.textSelectionEnd
+                    val focused = n.isFocused
+                    val editable = n.isEditable
+                    if (!t.isNullOrBlank() && caret >= 0 && (focused || editable)) {
+                        val score = if (focused && editable) 3 else if (focused) 2 else 1
+                        if (score > bestScore) {
+                            bestScore = score
+                            best = TextSnapshot(t, caret, "window")
+                            if (score == 3) break
+                        }
+                    }
+                    for (i in 0 until n.childCount) {
+                        try { n.getChild(i)?.let { queue.add(it) } } catch (_: Throwable) {}
+                    }
+                } catch (_: Throwable) {
+                } finally {
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                        try { n.recycle() } catch (_: Throwable) {}
+                    }
+                }
+            }
+        } finally {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                try { root.recycle() } catch (_: Throwable) {}
             }
         }
-        if (text.isNullOrBlank() || caret < 0) return
-        pendingText = text
-        pendingCaret = caret.coerceAtMost(text.length)
-        caretSeq++
-        handler.removeCallbacks(caretTask)
-        handler.postDelayed(caretTask, CARET_DEBOUNCE_MS)
+        return best
+    }
+
+    /** Compact diagnostic line in the app's own logcat for compatibility debugging. */
+    @Suppress("DEPRECATION")
+    private fun diagnose(
+        event: AccessibilityEvent,
+        pkg: String?,
+        cls: String?,
+        snapshot: TextSnapshot?
+    ) {
+        val now = System.currentTimeMillis()
+        if (now - lastDiagAt < 400L) return
+        lastDiagAt = now
+        val type = when (event.eventType) {
+            AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED -> "SELECTION"
+            AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> "TEXT_CHANGED"
+            AccessibilityEvent.TYPE_VIEW_FOCUSED -> "FOCUSED"
+            AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED -> "A11Y_FOCUSED"
+            AccessibilityEvent.TYPE_VIEW_CLICKED -> "CLICKED"
+            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> "CONTENT_CHANGED"
+            else -> event.eventType.toString()
+        }
+        Log.d(
+            TAG,
+            "caret type=$type pkg=$pkg cls=$cls via=${snapshot?.via ?: "none"} " +
+                "len=${snapshot?.text?.length ?: 0} caret=${snapshot?.caret ?: -1}"
+        )
     }
 
     private fun processCaret(text: String, caret: Int) {

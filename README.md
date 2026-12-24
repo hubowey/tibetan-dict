@@ -28,6 +28,11 @@ not dim the screen or interrupt typing.
 - Touching the card pauses the countdown; lifting your finger restarts it.
 - Moving the caret to another word updates the card.
 
+This requires the editor to expose its text and cursor through Android's
+accessibility tree (standard `EditText` / `TextView`). Custom-drawn editors such
+as some code editors, web views and Flutter/Canvas inputs do not, so use the
+text-selection menu there instead. No OCR or root is used.
+
 Selected text can also be queried through the system `PROCESS_TEXT` /
 `ACTION_SEND` menu.
 
